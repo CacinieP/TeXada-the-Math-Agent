@@ -138,6 +138,42 @@ const requests=[], errors=[];
   assert.equal(await page.locator('#history-preview').isVisible(),false);
   assert.equal(await page.locator('[data-history-view-result]').count(),0);
   records.push({name:'explicit history deletion clears preview and list',pass:true});
+  // A valid TeX candidate may still be blocked by the prefix guard (#98).
+  const blockedRun = {
+    run_id: 'blocked-prefix-example', operation: 'completion', status: 'success',
+    stop_reason: 'mutation_scope_review_required', valid: true, committed: false, latex: 'y+1',
+  };
+  await page.route('**/api/complete', route => route.fulfill({json: blockedRun}));
+  await page.route('**/api/runs?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const matches = params.get('q') === blockedRun.run_id && params.get('operation') === 'completion';
+    return route.fulfill({json: matches ? [blockedRun] : []});
+  });
+  await tab('complete');
+  await page.locator('#complete-input').fill('x');
+  await page.locator('#complete-input').press('Enter');
+  await page.locator('[data-i18n="complete.prefixBlocked"]').waitFor();
+  assert.ok(await page.locator('#complete-result [data-copy-result]').isDisabled());
+  await page.locator('[data-completion-run]').click();
+  await page.locator('#run-log-list [data-i18n="runs.notCommitted"]').waitFor();
+  assert.equal(await page.inputValue('#run-log-search'), blockedRun.run_id);
+  records.push({name: 'blocked completion explains missing history and opens the exact run', pass: true});
+
+  // Both ends of the card list must be reachable without collapsing the form (#99).
+  await page.setViewportSize({width: 420, height: 360});
+  await tab('shorthand');
+  const presetCards = page.locator('.shorthand-card');
+  for (const card of [presetCards.first(), presetCards.last()]) {
+    await card.scrollIntoViewIfNeeded();
+    assert.ok(await card.evaluate(element => {
+      const tab = element.closest('.tab-content').getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      const grid = element.parentElement;
+      return rect.top >= tab.top - 1 && rect.bottom <= tab.bottom + 1
+        && grid.scrollHeight <= grid.clientHeight + 1;
+    }));
+  }
+  records.push({name: 'expanded matrix form and preset cards share one scroll area', pass: true});
   assert.deepEqual(errors,[]);console.log('DONE',JSON.stringify({checks:records.length,matrices:geometry.length,pageErrors:errors.length}));
  }catch(e){records.push({name:'ERROR',pass:false,error:String(e),stack:e.stack});console.error(e);process.exitCode=1;}
  finally{fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({records,requests,errors,scope:'Real Chromium DOM with actual frontend and KaTeX, mocked local APIs; no installed-app replacement or model inference'},null,2));await browser.close();await new Promise(r=>server.close(r));}

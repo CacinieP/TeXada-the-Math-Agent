@@ -6,6 +6,18 @@ Dates in headings preserve the historical changelog dates. Where the source mile
 
 ## Unreleased
 
+## 0.4.11 - 2026-12-01
+
+### 中文
+
+- 补全候选改写已有输入时，结果卡片解释未保存的原因，并提供本次运行日志入口。对应日志新增「未提交」标记（#98）。
+- 预设页使用统一的纵向滚动区域。紧凑窗口中展开矩阵参数后，也能浏览完整公式卡片（#99）。
+
+### English
+
+- Explain why a prefix-rewriting completion was not saved, link to its run log, and mark the run as uncommitted (#98).
+- Scroll the entire presets tab so all formula cards remain reachable with matrix parameters expanded in compact windows (#99).
+
 ## 0.4.10 - 2026-11-14
 
 ### 中文

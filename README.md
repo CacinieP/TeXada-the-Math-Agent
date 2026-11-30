@@ -32,11 +32,8 @@
 
 ## TeXada
 
-**v0.4.10** follows the system language on first launch. Chinese locales start
-in Chinese, other locales start in English, and a saved choice takes precedence.
-It includes the 24-entry formula glossary, seven parameterized matrix presets and
-the Ubuntu 22.04 / glibc 2.35 Linux build baseline.
-[Download v0.4.10](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.10) · [Changelog](CHANGELOG.md#0410---2026-11-14)
+**v0.4.11** explains when a completion cannot be saved to result history and links to its run log. The presets tab now scrolls through all cards with matrix parameters expanded.
+[Download v0.4.11](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.11) · [Changelog](CHANGELOG.md#0411---2026-12-01)
 
 TeXada helps transcribe formulas into LaTeX. Describe notation in
 natural language, paste a clear typeset formula screenshot, or give it an
@@ -170,28 +167,28 @@ The Ollama port is configurable. The default is `http://localhost:11434`, but Se
 ### Download
 
 Open the [latest public release](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/latest)
-or choose a v0.4.10 installer below.
+or choose a v0.4.11 installer below.
 
 | Platform | Installer |
 |----------|-----------|
-| macOS Apple Silicon | [TeXada_0.4.10_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_aarch64.dmg) |
-| macOS Intel | [TeXada_0.4.10_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_x64.dmg) |
-| Windows x64 | [TeXada_0.4.10_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_x64-setup.exe) |
-| Linux x64, Debian/Ubuntu | [TeXada_0.4.10_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_amd64.deb) |
-| Linux x64, AppImage | [TeXada_0.4.10_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_amd64.AppImage) |
+| macOS Apple Silicon | [TeXada_0.4.11_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_aarch64.dmg) |
+| macOS Intel | [TeXada_0.4.11_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64.dmg) |
+| Windows x64 | [TeXada_0.4.11_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64-setup.exe) |
+| Linux x64, Debian/Ubuntu | [TeXada_0.4.11_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.deb) |
+| Linux x64, AppImage | [TeXada_0.4.11_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.AppImage) |
 
 macOS requires 13.3 or later. Model weights download separately in Settings.
 Both macOS DMGs are signed and notarized. The Windows installer is unsigned.
 The release manifest identifies the five installers, their SHA-256 checksums and
 per-package installation reports. Ubuntu 22.04 release checks cover offline startup
-and the English first window for both Linux installers. The public x64 AppImage
-also passed the AppImageHub test. See the [release manifest](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/release-manifest.json), [Linux installation guide](docs/linux-installation.md) and [catalog test](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626).
+and the English first window for both Linux installers. The v0.4.10 x64 AppImage
+also passed the AppImageHub test. See the [release manifest](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/release-manifest.json), [Linux installation guide](docs/linux-installation.md) and [catalog test](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626).
 
 Generated formulas still need comparison with the source. Historical beta runs
 include mathematically incorrect committed results and have no independent
 human adjudication. See the [evaluation limitations](eval/known-gaps.md).
 
-TeXada v0.4.10 uses `AGPL-3.0-or-later`. Older tags retain their own licenses.
+TeXada v0.4.11 uses `AGPL-3.0-or-later`. Older tags retain their own licenses.
 `v0.3.6` and earlier artifacts use `GPL-3.0-or-later`; `v0.3.7` and later use
 `AGPL-3.0-or-later`. Historical installers remain on the
 [release list](https://github.com/CacinieP/TeXada-the-Math-Agent/releases).
@@ -661,7 +658,7 @@ releases retain the license recorded in their immutable tag. See [LICENSE](LICEN
 
 ## TeXada
 
-**v0.4.10 正式版** 首次启动时跟随系统语言，中文环境默认中文，其他环境默认英文，已保存的语言选择优先。当前版本包含 24 条公式术语词表、七种参数化矩阵预设和 Ubuntu 22.04 / glibc 2.35 Linux 构建基线。 [下载 v0.4.10](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.10) · [更新日志](CHANGELOG.md#0410---2026-11-14)
+**v0.4.11** 在补全未提交时说明原因，并提供本次运行日志入口。矩阵参数展开时也能滚动浏览全部预设。 [下载 v0.4.11](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.11) · [更新日志](CHANGELOG.md#0411---2026-12-01)
 
 TeXada 是一个用于数学公式识别、转写与排版的本地工具。你可以输入自然语言、
 粘贴清晰的排版公式截图，也可以交给它一段不完整的 TeX；TeXada 会把输入转换为
@@ -762,21 +759,21 @@ Ollama 端口不是写死的。默认地址是 `http://localhost:11434`，但可
 
 ### 下载
 
-前往[最新正式发布页](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/latest)，或从下表下载适合自己机器的 v0.4.10 安装包。
+前往[最新正式发布页](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/latest)，或从下表下载适合自己机器的 v0.4.11 安装包。
 
 | 平台 | 安装包 |
 |------|--------|
-| macOS Apple Silicon | [TeXada_0.4.10_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_aarch64.dmg) |
-| macOS Intel | [TeXada_0.4.10_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_x64.dmg) |
-| Windows x64 | [TeXada_0.4.10_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_x64-setup.exe) |
-| Linux x64，Debian/Ubuntu | [TeXada_0.4.10_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_amd64.deb) |
-| Linux x64，AppImage | [TeXada_0.4.10_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/TeXada_0.4.10_amd64.AppImage) |
+| macOS Apple Silicon | [TeXada_0.4.11_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_aarch64.dmg) |
+| macOS Intel | [TeXada_0.4.11_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64.dmg) |
+| Windows x64 | [TeXada_0.4.11_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64-setup.exe) |
+| Linux x64，Debian/Ubuntu | [TeXada_0.4.11_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.deb) |
+| Linux x64，AppImage | [TeXada_0.4.11_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.AppImage) |
 
-macOS 需要 13.3 或更新版本，两个 DMG 均已签名和公证。Windows 安装包未签名。模型权重安装后单独下载。发布清单列出五个安装包、对应的 SHA-256 校验值和安装验证报告。两个 Linux 安装包均在 Ubuntu 22.04 上通过离线启动与英文首屏检查，正式发布的 x64 AppImage 也通过了 AppImageHub 复测。 [发布清单](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.10/release-manifest.json) · [Linux 安装指南](docs/linux-installation.md) · [目录复测](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626)
+macOS 需要 13.3 或更新版本，两个 DMG 均已签名和公证。Windows 安装包未签名。模型权重安装后单独下载。发布清单列出五个安装包、对应的 SHA-256 校验值和安装验证报告。两个 Linux 安装包均在 Ubuntu 22.04 上通过离线启动与英文首屏检查，v0.4.10 的 x64 AppImage 也通过了 AppImageHub 复测。 [发布清单](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/release-manifest.json) · [Linux 安装指南](docs/linux-installation.md) · [目录复测](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626)
 
 请对照原文检查生成结果。历史 Beta 记录中存在数学错误公式成功提交的情况，且缺少独立人工复核。详见 [评测限制](eval/known-gaps.md)。
 
-v0.4.10 使用 `AGPL-3.0-or-later`。`v0.3.6` 及更早产物为 `GPL-3.0-or-later`，`v0.3.7` 起为 `AGPL-3.0-or-later`。历史安装包见 [Release 列表](https://github.com/CacinieP/TeXada-the-Math-Agent/releases)。
+v0.4.11 使用 `AGPL-3.0-or-later`。`v0.3.6` 及更早产物为 `GPL-3.0-or-later`，`v0.3.7` 起为 `AGPL-3.0-or-later`。历史安装包见 [Release 列表](https://github.com/CacinieP/TeXada-the-Math-Agent/releases)。
 
 关闭主窗口会隐藏 TeXada，可通过托盘或现有快捷键恢复。需要停止应用时，请在菜单中选择 **Quit / 退出**。模型下载中断后可在设置中重试，已接收的数据支持续传，整批文件成功后才显示完成。关闭隐藏、退出记录和下载续传修复已随 v0.4.3 发布。[#50](https://github.com/CacinieP/TeXada-the-Math-Agent/issues/50) 跟踪 macOS 正常桌面会话中仍待完成的连续冷下载、窗口恢复和退出复验。
 
