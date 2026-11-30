@@ -161,6 +161,7 @@ const requests=[], errors=[];
 
   // Both ends of the card list must be reachable without collapsing the form (#99).
   await page.setViewportSize({width: 420, height: 360});
+  await page.reload();
   await tab('shorthand');
   const presetCards = page.locator('.shorthand-card');
   for (const card of [presetCards.first(), presetCards.last()]) {
