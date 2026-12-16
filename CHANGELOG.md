@@ -6,6 +6,20 @@ Dates in headings preserve the historical changelog dates. Where the source mile
 
 ## Unreleased
 
+## 0.4.12 - 2026-12-16
+
+### 中文
+
+- 修复其他模型占用端口时，状态栏仍显示内置模型在线的问题。启动、状态查询和推理前检查均要求 `/v1/models` 列出完整的 `MiniCPM-V-4.7-1B` 模型 ID，且 `/health` 返回健康状态。
+- 如果默认地址 `http://127.0.0.1:8080` 上的服务提供其他模型，点击「启动」后，TeXada 会在空闲的本机端口加载内置模型。设置页显示实际地址，已保存的地址和原有服务保持不变。自定义地址冲突时会提示更换端口。
+- 状态栏和设置页在启动、停止及推理后同步刷新，避免较早的查询结果覆盖新状态。
+
+### English
+
+- Fix a false online indicator when another model occupies the port. Startup, status checks and inference now require the exact `MiniCPM-V-4.7-1B` ID in `/v1/models` and a healthy `/health` response.
+- If another model is served at the default `http://127.0.0.1:8080` address, click **Start** to load the built-in model on a free local port. Settings shows the active address. TeXada leaves the existing service and saved address unchanged. For custom addresses, TeXada prompts you to choose a different port.
+- Refresh the status bar and Settings together after starting, stopping or running inference. Ignore stale responses from earlier checks.
+
 ## 0.4.11 - 2026-12-01
 
 ### 中文

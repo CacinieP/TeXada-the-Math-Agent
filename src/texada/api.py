@@ -366,7 +366,7 @@ def _app_version() -> str:
     try:
         return version("texada")
     except PackageNotFoundError:
-        return "0.4.11"
+        return "0.4.12"
 
 
 def _settings_response(config: TeXadaConfig) -> BackendSettingsResponse:
@@ -583,17 +583,22 @@ def create_app(config: TeXadaConfig | None = None) -> FastAPI:
         except LlamaServerError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    def replace_runtime(new_config: TeXadaConfig) -> None:
-        nonlocal config, router, agent_runtime, shorthand, history, run_logs
-        nonlocal render_engine, backend_mgr, llama_mgr
-        config = new_config
-        router = InputRouter(config)
-        agent_runtime = TeXadaAgentRuntime(config, model=router.model, backend=router.backend)
+    def bind_inference(runtime_config: TeXadaConfig) -> None:
+        # A temporary port needs fresh clients for both modalities. In-flight
+        # calls retain their frozen router, and settings keep the saved host.
+        nonlocal router, agent_runtime, shorthand, backend_mgr
+        router = InputRouter(runtime_config)
+        backend_mgr = router.backend
+        agent_runtime = TeXadaAgentRuntime(runtime_config, model=router.model, backend=backend_mgr)
         shorthand = router.shorthand_store
+
+    def replace_runtime(new_config: TeXadaConfig) -> None:
+        nonlocal config, history, run_logs, render_engine, llama_mgr
+        config = new_config
+        bind_inference(config)
         history = HistoryStore(config)
         run_logs = RunLogStore(config)
         render_engine = RenderEngine(config)
-        backend_mgr = router.backend
         llama_mgr = LlamaServerManager(config)
 
     @asynccontextmanager
@@ -853,6 +858,9 @@ def create_app(config: TeXadaConfig | None = None) -> FastAPI:
                 await llama_mgr.start()
             except LlamaServerError as e:
                 raise HTTPException(status_code=503, detail=str(e)) from e
+            finally:
+                if router.config is not llama_mgr.config:
+                    bind_inference(llama_mgr.config)
             return await llama_mgr.aget_status()
 
     @app.post("/api/llama/stop")
@@ -860,6 +868,8 @@ def create_app(config: TeXadaConfig | None = None) -> FastAPI:
         async with runtime_lock:
             _require_llama_backend()
             await stop_llama_manager()
+            if router.config is not llama_mgr.config:
+                bind_inference(llama_mgr.config)
             return await llama_mgr.aget_status()
 
     @app.post("/api/llama/pull")

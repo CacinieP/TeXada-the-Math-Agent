@@ -236,7 +236,7 @@ async def test_llama_unreachable_never_starts_ollama(monkeypatch, tmp_path, visi
     from unittest.mock import AsyncMock
 
     manager = BackendManager(TeXadaConfig(data_dir=tmp_path, backend="llama_server"))
-    monkeypatch.setattr(manager, "_is_running", AsyncMock(return_value=False))
+    monkeypatch.setattr("texada.core.backend.probe_llama_models", AsyncMock(return_value=None))
     starter = AsyncMock()
     monkeypatch.setattr(manager, "_start_ollama", starter)
     with pytest.raises(RuntimeError, match="llama-server endpoint"):
@@ -250,18 +250,17 @@ async def test_llama_readiness_checks_active_models(monkeypatch, tmp_path):
 
     config = TeXadaConfig(data_dir=tmp_path, backend="llama_server")
     manager = BackendManager(config)
-    monkeypatch.setattr(manager, "_is_running", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        manager,
-        "_list_models",
-        AsyncMock(return_value=[config.active_model_name, config.active_vision_model_name]),
-    )
+    probe = AsyncMock(return_value=[config.active_model_name])
+    monkeypatch.setattr("texada.core.backend.probe_llama_models", probe)
     assert await manager.ensure_ready()
     assert await manager.ensure_vision_ready()
-    monkeypatch.setattr(manager, "_list_models", AsyncMock(return_value=[config.active_model_name]))
-    if config.active_model_name != config.active_vision_model_name:
-        with pytest.raises(RuntimeError, match="视觉模型不可用"):
+    for ids in ([], ["MiniCPM5-15B"], [config.active_model_name + "-other"]):
+        probe.return_value = ids
+        with pytest.raises(RuntimeError, match="模型不可用"):
+            await manager.ensure_ready()
+        with pytest.raises(RuntimeError, match="模型不可用"):
             await manager.ensure_vision_ready()
+        assert not (await manager.aget_status())["ready"]
 
 
 @pytest.mark.asyncio
@@ -269,7 +268,7 @@ async def test_llama_status_never_recommends_ollama(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
 
     manager = BackendManager(TeXadaConfig(data_dir=tmp_path, backend="llama_server"))
-    monkeypatch.setattr(manager, "_is_running", AsyncMock(return_value=False))
+    monkeypatch.setattr("texada.core.backend.probe_llama_models", AsyncMock(return_value=None))
     status = await manager.aget_status()
     assert status["backend"] == "llama_server" and not status["ready"]
     assert "llama-server" in status["next_action"]

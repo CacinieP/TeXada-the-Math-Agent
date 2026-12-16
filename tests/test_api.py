@@ -859,7 +859,7 @@ async def test_llama_status_reflects_stopped_manager(tmp_path, monkeypatch):
     from texada.config import TeXadaConfig
 
     # A real desktop runtime may already be listening on this developer machine.
-    monkeypatch.setattr("texada.core.llama_server.probe_models_url", AsyncMock(return_value=False))
+    monkeypatch.setattr("texada.core.llama_server.probe_llama_models", AsyncMock(return_value=None))
 
     # Pin the binary so the assertion is about a stopped manager, not about
     # whether this machine happens to have llama.cpp on PATH or a dev-checkout
@@ -893,6 +893,9 @@ async def test_llama_start_stop_invoke_manager(tmp_path, monkeypatch):
     class FakeManager:
         models_dir = tmp_path / "models"
 
+        def __init__(self, config):
+            self.config = config
+
         async def aget_status(self):
             return {"status": "stopped", "ready": False, "backend": "llama_server"}
 
@@ -905,7 +908,7 @@ async def test_llama_start_stop_invoke_manager(tmp_path, monkeypatch):
             return True
 
     monkeypatch.setattr(
-        "texada.api.LlamaServerManager", lambda config: FakeManager()
+        "texada.api.LlamaServerManager", FakeManager
     )
     app = create_app(TeXadaConfig(data_dir=tmp_path, backend="llama_server"))
     client = TestClient(app)
