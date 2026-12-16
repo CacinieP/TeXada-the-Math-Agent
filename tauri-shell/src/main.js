@@ -107,6 +107,10 @@
       'ocr.tooLarge': '图片过大，请使用 {limit} MB 以内的图片',
       'complete.placeholder': '输入部分 LaTeX… 如: \\\\sum_{i=1}^{',
       'complete.hint': 'Enter 补全 · Esc 关闭',
+      'complete.prefixBlocked': '补全改写了已有输入，未保存到结果历史。',
+      'complete.notCommitted': '此候选结果未提交，未保存到结果历史。',
+      'complete.viewRun': '查看本次运行',
+      'runs.notCommitted': '未提交',
       'matrix.title': '矩阵预设',
       'matrix.parameters': '矩阵参数',
       'matrix.kind': '类型',
@@ -364,6 +368,10 @@
       'ocr.tooLarge': 'Image is too large. Use an image under {limit} MB',
       'complete.placeholder': 'Enter partial LaTeX… e.g. \\\\sum_{i=1}^{',
       'complete.hint': 'Enter to complete · Tab accept · Esc dismiss',
+      'complete.prefixBlocked': 'The completion rewrote existing input and was not saved to result history.',
+      'complete.notCommitted': 'This candidate was not committed or saved to result history.',
+      'complete.viewRun': 'View this run',
+      'runs.notCommitted': 'Not committed',
       'matrix.title': 'Matrix presets',
       'matrix.parameters': 'Matrix parameters',
       'matrix.kind': 'Type',
@@ -1004,10 +1012,7 @@
     });
 
     if (tab === 'shorthand') loadShorthands();
-    if (tab === 'history') {
-      if (historyView === 'runs') loadRunLogs();
-      else loadHistory();
-    }
+    if (tab === 'history') setHistoryView(historyView);
     if (tab === 'nl') setTimeout(() => els.nlInput.focus(), 50);
     if (tab === 'complete') setTimeout(() => els.completeInput.focus(), 50);
     if (tab === 'ocr') setupOcr();
@@ -2684,10 +2689,17 @@
   }
 
   function showCompleteResult(res) {
+    const noticeKey = res.stop_reason === 'mutation_scope_review_required'
+      ? 'complete.prefixBlocked' : 'complete.notCommitted';
+    const blocked = res.committed === false && !res.review;
     els.completeResult.style.display = 'block';
     els.completeResult.innerHTML = `
       <div class="result-section">
         <div class="result-label"><span data-i18n="result.completionResult">${t('result.completionResult')}</span> <span class="valid-badge ${res.valid ? 'ok' : 'err'}">${res.valid ? t('result.valid') : t('result.invalid')}</span></div>
+        ${blocked ? `<div class="completion-notice" role="status">
+          <span data-i18n="${noticeKey}">${t(noticeKey)}</span>
+          ${res.run_id ? `<button type="button" class="action-btn" data-completion-run data-i18n="complete.viewRun">${t('complete.viewRun')}</button>` : ''}
+        </div>` : ''}
         <div class="render-preview formula-click-target" data-insert-target="copy">${escapeHtml(res.latex)}</div>
       </div>
       ${inlineAgentTrace(res)}
@@ -2696,6 +2708,14 @@
       </div>
     `;
     const resultText = res.copy_text || res.latex;
+    els.completeResult.querySelector('[data-completion-run]')?.addEventListener('click', () => {
+      els.runLogSearch.value = res.run_id;
+      els.runLogOperation.value = 'completion';
+      els.runLogStatus.value = 'all';
+      historyView = 'runs';
+      switchTab('history');
+      els.runLogSearch.focus();
+    });
     els.completeResult.querySelector('[data-insert-target]').dataset.insertText = resultText;
     els.completeResult.querySelector('[data-copy-result]').dataset.copyResult = resultText;
     renderKatexPreview(
@@ -3054,6 +3074,7 @@
   let runLogOffset = 0;
   let runLogHasMore = false;
   let runLogLoading = false;
+  let runLogRequest = 0;
   const RUN_LOG_PAGE_SIZE = 40;
 
   async function apiRunLogs(q, operation, status, limit, offset) {
@@ -3072,7 +3093,8 @@
   }
 
   async function loadRunLogs({ append = false } = {}) {
-    if (!els.runLogList || runLogLoading) return;
+    if (!els.runLogList || (append && runLogLoading)) return;
+    const request = ++runLogRequest;
     runLogLoading = true;
     els.runLogList.setAttribute('aria-busy', 'true');
     if (!append) {
@@ -3088,20 +3110,23 @@
         RUN_LOG_PAGE_SIZE,
         offset,
       );
+      if (request !== runLogRequest) return;
       runLogData = append ? runLogData.concat(page) : page;
       runLogOffset = offset + page.length;
       runLogHasMore = page.length === RUN_LOG_PAGE_SIZE;
       renderRunLogs(runLogData);
     } catch (e) {
-      if (!append) {
+      if (request === runLogRequest && !append) {
         els.runLogList.innerHTML = `<div class="empty-state"><div class="text">${t('runs.loadError')}</div></div>`;
       }
     } finally {
-      runLogLoading = false;
-      els.runLogList.setAttribute('aria-busy', 'false');
-      if (els.loadMoreRunsBtn) {
-        els.loadMoreRunsBtn.disabled = false;
-        els.loadMoreRunsBtn.hidden = !runLogHasMore;
+      if (request === runLogRequest) {
+        runLogLoading = false;
+        els.runLogList.setAttribute('aria-busy', 'false');
+        if (els.loadMoreRunsBtn) {
+          els.loadMoreRunsBtn.disabled = false;
+          els.loadMoreRunsBtn.hidden = !runLogHasMore;
+        }
       }
     }
   }
@@ -3146,6 +3171,7 @@
             <div class="run-log-head">
               <span class="history-type">${escapeHtml(run.operation || 'run')}</span>
               <span class="run-status ${ok ? 'success' : 'error'}">${t(ok ? 'runs.success' : 'runs.error')}</span>
+              ${run.operation === 'completion' && run.stop_reason === 'mutation_scope_review_required' ? `<span class="run-status" data-i18n="runs.notCommitted">${t('runs.notCommitted')}</span>` : ''}
               ${typeof run.valid === 'boolean' ? `<span class="valid-badge ${run.valid ? 'ok' : 'err'}">${t(run.valid ? 'result.valid' : 'result.invalid')}</span>` : ''}
               <span class="history-time">${escapeHtml(formatHistoryTime(run.created_at))}</span>
               <span class="history-time">${escapeHtml(String(run.run_id || '').slice(0, 12))}</span>
