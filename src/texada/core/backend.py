@@ -19,7 +19,7 @@ async def probe_models_url(
     """True if an OpenAI-compatible API base answers 200 on its /models route.
 
     This proves service reachability only, not model loading or inference.
-    Shared by BackendManager (Ollama) and LlamaServerManager. ``base_url`` is the API base
+    Used by Ollama and OpenAI-compatible backends. ``base_url`` is the API base
     (usually ending in /v1), never the complete /models route.
     """
     try:
@@ -46,6 +46,37 @@ async def list_models_url(
             data = resp.json().get("data", [])
             return [m.get("id", "") for m in data]
     except Exception:
+        return []
+
+
+async def probe_llama_models(config: TeXadaConfig, *, timeout: float = 3.0) -> list[str] | None:
+    """Return usable llama-server IDs, [] for an incompatible response, None if offline.
+
+    A different local server can own the same port. Check the exact advertised
+    ID and llama.cpp's health before trusting it. No generation or warmup.
+    """
+    try:
+        async with asyncio.timeout(timeout), httpx.AsyncClient(trust_env=False) as client:
+            response = await client.get(f"{config.active_base_url}/models")
+            if response.status_code != 200:
+                return []
+            payload = response.json()
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                return []
+            ids = [
+                row["id"] for row in rows
+                if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+            ]
+            if config.active_model_name in ids:
+                health = await client.get(f"{config.llama_server_host}/health")
+                report = health.json() if health.status_code == 200 else None
+                if not isinstance(report, dict) or report.get("status") != "ok":
+                    return []
+            return ids
+    except (httpx.HTTPError, TimeoutError):
+        return None
+    except (ValueError, httpx.InvalidURL):
         return []
 
 
@@ -85,11 +116,14 @@ class BackendManager:
         """
 
         if self.config.uses_llama_server:
-            if not await self._is_running():
+            models = await probe_llama_models(self.config)
+            if models is None:
                 raise RuntimeError("llama-server endpoint 不可达，请从运行时设置启动 llama-server")
-            models = await self._list_models()
-            if not self._model_installed(self.config.active_model_name, models):
-                raise RuntimeError(f"llama-server 模型不可用: {self.config.active_model_name}")
+            if self.config.active_model_name not in models:
+                raise RuntimeError(
+                    f"llama-server 模型不可用: {self.config.active_model_name}。"
+                    "请在设置中启动内置服务，或检查地址与端口。"
+                )
             return True
 
         if self.config.uses_openai_compatible:
@@ -114,13 +148,8 @@ class BackendManager:
     async def ensure_vision_ready(self) -> bool:
         """Ensure the configured backend and vision model are reachable."""
         if self.config.uses_llama_server:
-            await self.ensure_ready()
-            models = await self._list_models()
-            if not self._model_installed(self.config.active_vision_model_name, models):
-                raise RuntimeError(
-                    f"llama-server 视觉模型不可用: {self.config.active_vision_model_name}"
-                )
-            return True
+            # Built-in text and OCR share one alias and server.
+            return await self.ensure_ready()
         if self.config.uses_openai_compatible:
             self._validate_openai_config(vision=True)
             if not await probe_models_url(self.config.active_vision_base_url, self.vision_headers):
@@ -296,41 +325,23 @@ class BackendManager:
     async def aget_status(self) -> dict:
         """Async status — safe to call from within a running event loop."""
         if self.config.uses_llama_server:
-            running = await self._is_running()
-            models = await self._list_models() if running else []
-            text_ready = running and self._model_installed(self.config.active_model_name, models)
-            vision_ready = running and self._model_installed(
-                self.config.active_vision_model_name, models
-            )
+            models = await probe_llama_models(self.config)
+            ready = self.config.active_model_name in (models or [])
+            unavailable = "not_running" if models is None else "model_unavailable"
             return {
-                "status": "ready"
-                if text_ready and vision_ready
-                else "partial_ready"
-                if text_ready
-                else "missing_model"
-                if running
-                else "not_running",
-                "ready": bool(text_ready),
+                "status": "ready" if ready else unavailable,
+                "ready": ready,
+                "service_reachable": models is not None,
                 "backend": self.config.backend,
                 "endpoint": self.base_url,
                 "model": self.config.active_model_name,
                 "vision": self.config.active_vision_model_name,
-                "text_model_installed": bool(text_ready),
-                "vision_model_installed": bool(vision_ready),
-                "missing_models": [
-                    m
-                    for m in sorted(
-                        {self.config.active_model_name, self.config.active_vision_model_name}
-                    )
-                    if not self._model_installed(m, models)
-                ],
-                "installed_model_count": len(models),
-                "message": None
-                if text_ready and vision_ready
-                else "请检查 llama-server 运行时与模型配置",
-                "next_action": None
-                if text_ready and vision_ready
-                else "从运行时设置启动 llama-server 或检查模型配置",
+                "text_model_installed": ready,
+                "vision_model_installed": ready,
+                "missing_models": [] if ready else [self.config.active_model_name],
+                "installed_model_count": len(models or []),
+                "message": None if ready else "请检查 llama-server 运行时与模型配置",
+                "next_action": None if ready else "从运行时设置启动 llama-server 或检查模型配置",
             }
         if self.config.uses_openai_compatible:
             try:

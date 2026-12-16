@@ -43,6 +43,8 @@ FAKE_SERVER = textwrap.dedent(
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             body = json.dumps({"data": [{"id": "MiniCPM-V-4.7-1B"}]}).encode()
+            if self.path == '/health':
+                body = b'{"status":"ok"}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))

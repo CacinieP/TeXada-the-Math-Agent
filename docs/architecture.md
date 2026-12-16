@@ -311,8 +311,8 @@ The FastAPI address and the Ollama address are separate layers. `TEXADA_API_HOST
 | `tools/` | Single-purpose TeX tool registry and router |
 | `semantic/` | Semantic math unit parser and structural diff |
 | `core/router.py` | Routes natural language, completion, OCR, and shorthand requests |
-| `core/backend.py` | Shared OpenAI-compatible readiness probes; checks Ollama or cloud endpoints |
-| `core/llama_server.py` | Built-in llama-server runtime: process lifecycle, router preset, status |
+| `core/backend.py` | Readiness checks for llama-server, Ollama and OpenAI-compatible endpoints |
+| `core/llama_server.py` | Built-in llama-server lifecycle, local port selection, model integrity and status |
 | `core/download.py` | Streaming GGUF model downloads with progress, HF mirror, and SHA-256 verification |
 | `core/model.py` | OpenAI-compatible chat wrapper for text and vision models |
 | `core/validator.py`, `core/fixer.py`, `core/repair.py` | Validation and deterministic repair |
@@ -345,9 +345,18 @@ Clipboard, paste and notifications are handled in the Tauri shell for desktop bu
 
 | Role | Default | Notes |
 |------|---------|-------|
-| Local planner | `hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M` | Planning, tool selection and fallback completion |
-| Local vision | `openbmb/minicpm-v4.6:latest` | OCR for handwritten or screenshot formulas |
+| Built-in text and vision | `MiniCPM-V-4.7-1B` | One llama-server checkpoint plus a vision projector |
+| Ollama planner | `hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M` | Planning, tool selection and fallback completion |
+| Ollama vision | `openbmb/minicpm-v4.6:latest` | OCR for handwritten or screenshot formulas |
 | Compatibility | User-provided OpenAI-compatible endpoint | Migration path; MiniCPM5 is the runtime contract |
+
+For the built-in backend, the startup, status and inference paths check for
+the exact model ID in `/v1/models` and a healthy response from `/health`.
+Polling does not generate tokens. When another model occupies the default
+`http://127.0.0.1:8080` address, **Start** selects a temporary loopback port.
+The status endpoint reports the active address while Settings retains the
+configured address. Custom addresses require an explicit change on conflict.
+**Stop** only terminates processes started by TeXada.
 
 For the Ollama backend, text requests whose model name contains `minicpm5-2b`
 disable thinking with `reasoning_effort: "none"`, sent through the SDK's

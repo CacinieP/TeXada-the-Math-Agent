@@ -34,7 +34,9 @@
   let matrixProcessing = false;
   let savedBackend = null;
   let savedLlamaSettings = null;
-  let backendSettingsSaving = false;
+  let backendControlsBusy = false;
+  let pendingStatus = null;
+  let isLlamaBackend = false;
   let llamaPullActive = false;
   let runtimeConfig = {
     maxOcrBytes: null,
@@ -249,7 +251,11 @@
       'status.stopped': '服务已停止',
       'status.missingBinary': '未找到 llama-server 二进制',
       'status.downloading': '正在下载模型',
+      'llama.starting': '模型加载中…',
+      'llama.stopping': '正在停止服务…',
+      'llama.unavailable': '模型不可用',
       'llama.startFailed': '启动失败',
+      'llama.stopFailed': '停止失败',
       'llama.pullFailed': '下载失败',
       'llama.pullDone': '模型下载完成',
       'llama.pullInterrupted': '下载中断，可再次点击“下载模型”重试或继续',
@@ -505,7 +511,12 @@
       'action.llamaPull': 'Download model',
       'status.missingBinary': 'llama-server executable not found',
       'status.downloading': 'Downloading model files…',
+      'status.stopped': 'Service stopped',
+      'llama.starting': 'Loading model…',
+      'llama.stopping': 'Stopping service…',
+      'llama.unavailable': 'Model unavailable',
       'llama.startFailed': 'Startup failed',
+      'llama.stopFailed': 'Stop failed',
       'llama.pullFailed': 'Download failed',
       'llama.pullDone': 'Model download complete',
       'llama.pullInterrupted': 'Download interrupted. Click Download model to retry or resume.',
@@ -856,6 +867,13 @@
 
   function backendStatusText(info) {
     if (!info) return t('status.offline');
+    if (info.backend === 'llama_server') {
+      if (info.status === 'starting') return t('llama.starting');
+      if (['ready', 'ok', 'model_unavailable', 'error'].includes(info.status) && !llamaReady(info)) {
+        return t('llama.unavailable');
+      }
+      if (info.status === 'partial_ready') return info.message || t('llama.unavailable');
+    }
     if (info.status === 'unverified' || info.status === 'inference_failed') return info.message;
     if (info.status === 'partial_ready' && info.backend === 'ollama') return info.message;
     if (info.status === 'stopped') return t('status.stopped');
@@ -868,6 +886,19 @@
       return info.model || t('status.ready');
     }
     return info.message || info.status || t('status.error');
+  }
+
+  function llamaReady(info) {
+    return info.status === 'ready' && info.ready === true && info.service_reachable === true;
+  }
+
+  function displayBackendStatus(info) {
+    isLlamaBackend = info.backend === 'llama_server';
+    const online = isLlamaBackend
+      ? llamaReady(info)
+      : info.ready ?? (info.status === 'ok' || info.status === 'ready');
+    setStatus(online, backendStatusText(info), info.status, info);
+    if (isLlamaBackend) renderLlamaStatus(info);
   }
 
   function backendStatusTitle(info) {
@@ -957,17 +988,31 @@
     }
   }
 
-  async function checkBackend({ starting = false } = {}) {
+  async function checkBackend({ starting = false, llama = false } = {}) {
+    if (backendControlsBusy) return true;
+    // A delayed probe must not undo a newer check, Start, Stop or settings save.
+    const request = {};
+    pendingStatus = request;
     try {
-      const info = isTauri ? await invoke('get_status') : await apiJson('/api/status');
-      const isOnline = info.ready ?? (info.status === 'ok' || info.status === 'ready');
-      setStatus(isOnline, backendStatusText(info), info.status, info);
+      const info = llama ? await apiLlamaJson('/api/llama/status')
+        : isTauri ? await invoke('get_status') : await apiJson('/api/status');
+      if (!info?.status) throw new Error('Missing backend status');
+      if (request === pendingStatus) displayBackendStatus(info);
       // The API has started even if inference remains unverified or failed.
       return true;
     } catch (e) {
+      if (request !== pendingStatus) return true;
       setStatus(false, t(starting ? 'status.starting' : 'status.noApi'), starting ? 'starting' : '');
+      if (isLlamaBackend || llama) renderLlamaStatus(null);
       return false;
+    } finally {
+      if (request === pendingStatus) pendingStatus = null;
     }
+  }
+
+  function pollLlamaStatus() {
+    if (!isLlamaBackend || pendingStatus || backendStartupPromise || document.hidden || !document.hasFocus()) return;
+    return checkBackend();
   }
 
   function waitForBackendStartup() {
@@ -1209,6 +1254,7 @@
     } finally {
       isProcessing = false;
       els.nlProcessing.classList.remove('active');
+      if (isLlamaBackend) checkBackend();
     }
   }
 
@@ -1655,10 +1701,10 @@
     $('#btn-save-backend').addEventListener('click', saveBackendSettings);
   }
   if ($('#btn-llama-start')) {
-    $('#btn-llama-start').addEventListener('click', llamaStart);
+    $('#btn-llama-start').addEventListener('click', () => changeLlamaService('start'));
   }
   if ($('#btn-llama-stop')) {
-    $('#btn-llama-stop').addEventListener('click', llamaStop);
+    $('#btn-llama-stop').addEventListener('click', () => changeLlamaService('stop'));
   }
   if ($('#btn-llama-pull')) {
     $('#btn-llama-pull').addEventListener('click', llamaPull);
@@ -1835,6 +1881,7 @@
         const runCount = result.run_logs ? result.run_logs.imported || 0 : 0;
         setDataStatus(`${t('settings.imported')} · H ${historyCount} · R ${runCount} · P ${shorthandCount}`);
         await loadBackendSettings();
+        if (savedBackend !== 'llama_server') await checkBackend();
         await loadUiSettings();
         await loadShorthands();
       }
@@ -1953,9 +2000,17 @@
     }
   }
 
+  function setBackendControlsBusy(busy) {
+    backendControlsBusy = busy;
+    if (busy) pendingStatus = null;
+    els.backendSelect.disabled = busy;
+    document.getElementById('btn-save-backend').disabled = busy;
+    updateLlamaSectionVisibility();
+  }
+
   async function saveBackendSettings() {
     if (!els.backendSelect) return;
-    if (backendSettingsSaving) return;
+    if (backendControlsBusy) return;
     const backend = els.backendSelect.value;
     const payload = {
       backend,
@@ -1990,10 +2045,7 @@
     } else {
       return;
     }
-    backendSettingsSaving = true;
-    els.backendSelect.disabled = true;
-    document.getElementById('btn-save-backend').disabled = true;
-    updateLlamaSectionVisibility();
+    setBackendControlsBusy(true);
 
     els.backendSaveStatus.textContent = t('settings.saving');
     try {
@@ -2012,16 +2064,11 @@
       els.apiTimeoutInput.value = String(cfg.api_request_timeout_seconds);
       requestTimeoutMs = Number(cfg.api_request_timeout_seconds) * 1000 || DEFAULT_REQUEST_TIMEOUT_MS;
       els.backendSaveStatus.textContent = t('settings.saved');
-      updateLlamaSectionVisibility();
-      await refreshLlamaStatus();
-      await checkBackend();
     } catch (e) {
       els.backendSaveStatus.textContent = String(e).replace(/^Error:\s*/, '');
     } finally {
-      backendSettingsSaving = false;
-      els.backendSelect.disabled = false;
-      document.getElementById('btn-save-backend').disabled = false;
-      updateLlamaSectionVisibility();
+      setBackendControlsBusy(false);
+      await checkBackend({ llama: savedBackend === 'llama_server' });
     }
   }
 
@@ -2051,7 +2098,7 @@
     const note = document.getElementById('backend-save-note');
     if (note) note.hidden = !pending;
     for (const button of [els.btnLlamaStart, els.btnLlamaStop, els.btnLlamaPull]) {
-      if (button) button.disabled = pending || backendSettingsSaving
+      if (button) button.disabled = pending || backendControlsBusy
         || (button === els.btnLlamaPull && button.getAttribute?.('aria-busy') === 'true');
     }
   }
@@ -2062,45 +2109,32 @@
       els.llamaStatusText.textContent = t('status.offline');
       return;
     }
-    const parts = [];
-    if (info.status) parts.push(info.status);
-    if (info.message) parts.push(info.message);
-    if (Array.isArray(info.missing_models) && info.missing_models.length) {
-      parts.push('missing: ' + info.missing_models.join(', '));
-    }
-    els.llamaStatusText.textContent = parts.join(' · ') || t('status.offline');
+    const parts = [backendStatusText(info), info.endpoint, info.message, info.next_action];
+    if (info.missing_models?.length) parts.push('Missing: ' + info.missing_models.join(', '));
+    els.llamaStatusText.textContent = [...new Set(parts.filter(Boolean))].join(' · ') || t('status.offline');
   }
 
-  async function refreshLlamaStatus() {
-    if (!els.backendSelect || els.backendSelect.value !== 'llama_server' || savedBackend !== 'llama_server') return;
-    try {
-      const info = await apiLlamaJson('/api/llama/status');
-      if (els.backendSelect.value === 'llama_server' && savedBackend === 'llama_server') renderLlamaStatus(info);
-      return info;
-    } catch (e) {
-      renderLlamaStatus(null);
-      return null;
-    }
+  function refreshLlamaStatus() {
+    if (savedBackend === 'llama_server') return checkBackend({ llama: true });
   }
 
-  async function llamaStart() {
-    if (!els.llamaStatusText) return;
-    els.llamaStatusText.textContent = t('status.starting');
+  async function changeLlamaService(action) {
+    if (backendControlsBusy || savedBackend !== 'llama_server') return;
+    setBackendControlsBusy(true);
+    const starting = action === 'start';
+    const label = t(starting ? 'llama.starting' : 'llama.stopping');
+    setStatus(false, label, 'starting');
+    els.llamaStatusText.textContent = label;
     try {
-      const info = await apiLlamaJson('/api/llama/start', { method: 'POST' });
-      renderLlamaStatus(info);
+      const info = await apiLlamaJson('/api/llama/' + action, { method: 'POST' });
+      displayBackendStatus(info);
     } catch (e) {
-      els.llamaStatusText.textContent = t('llama.startFailed') + ': ' + String(e).replace(/^Error:\s*/, '');
-    }
-  }
-
-  async function llamaStop() {
-    if (!els.llamaStatusText) return;
-    try {
-      const info = await apiLlamaJson('/api/llama/stop', { method: 'POST' });
-      renderLlamaStatus(info);
-    } catch (e) {
-      els.llamaStatusText.textContent = t('llama.startFailed') + ': ' + String(e).replace(/^Error:\s*/, '');
+      const failure = t(starting ? 'llama.startFailed' : 'llama.stopFailed');
+      const message = String(e).replace(/^Error:\s*/, '');
+      setStatus(false, failure, 'error', { message });
+      els.llamaStatusText.textContent = failure + ': ' + message;
+    } finally {
+      setBackendControlsBusy(false);
     }
   }
 
@@ -2436,6 +2470,7 @@
         stopOcrElapsed();
         if (els.ocrDrop) els.ocrDrop.classList.remove('busy');
         if (els.ocrProcessing) els.ocrProcessing.classList.remove('active');
+        if (isLlamaBackend) checkBackend();
       }
     }
   }
@@ -2680,6 +2715,7 @@
     } finally {
       isProcessing = false;
       els.completeProcessing.classList.remove('active');
+      if (isLlamaBackend) checkBackend();
     }
   }
 
@@ -3557,6 +3593,7 @@
 
   // Also run on load
   onWindowShown();
+  setInterval(pollLlamaStatus, 5000);
 
   // ── Blur hide ──
   if (isTauri) {

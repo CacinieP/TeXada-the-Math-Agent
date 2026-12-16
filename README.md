@@ -32,8 +32,9 @@
 
 ## TeXada
 
-**v0.4.11** explains when a completion cannot be saved to result history and links to its run log. The presets tab now scrolls through all cards with matrix parameters expanded.
-[Download v0.4.11](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.11) · [Changelog](CHANGELOG.md#0411---2026-12-01)
+**v0.4.12** fixes a false online indicator when another model uses port `8080`.
+Click **Start** to run the built-in model on a free local port and keep the other service running.
+[Download v0.4.12](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.12) · [Changelog](CHANGELOG.md#0412---2026-12-16)
 
 TeXada helps transcribe formulas into LaTeX. Describe notation in
 natural language, paste a clear typeset formula screenshot, or give it an
@@ -167,28 +168,28 @@ The Ollama port is configurable. The default is `http://localhost:11434`, but Se
 ### Download
 
 Open the [latest public release](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/latest)
-or choose a v0.4.11 installer below.
+or choose a v0.4.12 installer below.
 
 | Platform | Installer |
 |----------|-----------|
-| macOS Apple Silicon | [TeXada_0.4.11_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_aarch64.dmg) |
-| macOS Intel | [TeXada_0.4.11_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64.dmg) |
-| Windows x64 | [TeXada_0.4.11_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64-setup.exe) |
-| Linux x64, Debian/Ubuntu | [TeXada_0.4.11_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.deb) |
-| Linux x64, AppImage | [TeXada_0.4.11_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.AppImage) |
+| macOS Apple Silicon | [TeXada_0.4.12_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_aarch64.dmg) |
+| macOS Intel | [TeXada_0.4.12_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_x64.dmg) |
+| Windows x64 | [TeXada_0.4.12_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_x64-setup.exe) |
+| Linux x64, Debian/Ubuntu | [TeXada_0.4.12_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_amd64.deb) |
+| Linux x64, AppImage | [TeXada_0.4.12_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_amd64.AppImage) |
 
 macOS requires 13.3 or later. Model weights download separately in Settings.
-Both macOS DMGs are signed and notarized. The Windows installer is unsigned.
-The release manifest identifies the five installers, their SHA-256 checksums and
-per-package installation reports. Ubuntu 22.04 release checks cover offline startup
-and the English first window for both Linux installers. The v0.4.10 x64 AppImage
-also passed the AppImageHub test. See the [release manifest](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/release-manifest.json), [Linux installation guide](docs/linux-installation.md) and [catalog test](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626).
+The release workflow requires signatures and notarization for both macOS DMGs.
+The Windows installer is unsigned. Use the release manifest to check installer
+SHA-256 hashes and find the installation reports. Linux release checks cover
+offline startup and the English first window on Ubuntu 22.04 for both formats.
+The v0.4.10 x64 AppImage also passed the AppImageHub test. See the [release manifest](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/release-manifest.json), [Linux installation guide](docs/linux-installation.md) and [catalog test](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626).
 
 Generated formulas still need comparison with the source. Historical beta runs
 include mathematically incorrect committed results and have no independent
 human adjudication. See the [evaluation limitations](eval/known-gaps.md).
 
-TeXada v0.4.11 uses `AGPL-3.0-or-later`. Older tags retain their own licenses.
+TeXada v0.4.12 uses `AGPL-3.0-or-later`. Older tags retain their own licenses.
 `v0.3.6` and earlier artifacts use `GPL-3.0-or-later`; `v0.3.7` and later use
 `AGPL-3.0-or-later`. Historical installers remain on the
 [release list](https://github.com/CacinieP/TeXada-the-Math-Agent/releases).
@@ -261,9 +262,13 @@ Save after changing the backend or its runtime paths before using service contro
 5. To try OCR, open **OCR** and paste or drop a formula image. The same 4.7 model handles text and OCR; compare the candidate with the source before copying or inserting it.
 
 You do not need terminal commands, an Ollama model name, or an API key for this
-route. If model files are missing, complete **Download model** first. If the
-service cannot start, check its status message; port `8080` may already be in
-use. Change the llama-server address to a free local port, save, then retry Start.
+route. If model files are missing, complete **Download model** first.
+
+If another model is running at `http://127.0.0.1:8080`, click **Start**.
+TeXada uses a temporary local port and shows it under **Service status**.
+Your saved address stays the same and the other service keeps running.
+For a conflict at a custom address, choose a free port in **Advanced settings**,
+click **Save**, then click **Start** again.
 
 ### Quick Start With Ollama
 
@@ -467,6 +472,7 @@ See [docs/data-backup.md](docs/data-backup.md) for the JSON format.
 |---------|-------|
 | Settings shows API/network error | Restart TeXada; if it persists, check whether another process already uses `127.0.0.1:18732` |
 | Status is `Disconnected` | Check the selected backend: Start llama-server in Settings, or open Ollama; verify its host/port |
+| llama-server shows `Model unavailable` | Check the active address in Settings. Click Start if another model uses the default port, or change a conflicting custom port. |
 | llama-server reports missing models | Click Download model and wait for both weights and projector to finish |
 | Status is `Model missing` | Pull the text model shown in the status tooltip |
 | Status is `Text ready · OCR missing` | Pull the vision model shown in the status tooltip |
@@ -658,7 +664,7 @@ releases retain the license recorded in their immutable tag. See [LICENSE](LICEN
 
 ## TeXada
 
-**v0.4.11** 在补全未提交时说明原因，并提供本次运行日志入口。矩阵参数展开时也能滚动浏览全部预设。 [下载 v0.4.11](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.11) · [更新日志](CHANGELOG.md#0411---2026-12-01)
+**v0.4.12** 修复了其他模型占用 `8080` 时状态栏误报在线的问题。点击**启动**，内置模型会改用空闲的本机端口，原有服务可继续运行。 [下载 v0.4.12](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/tag/v0.4.12) · [更新日志](CHANGELOG.md#0412---2026-12-16)
 
 TeXada 是一个用于数学公式识别、转写与排版的本地工具。你可以输入自然语言、
 粘贴清晰的排版公式截图，也可以交给它一段不完整的 TeX；TeXada 会把输入转换为
@@ -759,21 +765,21 @@ Ollama 端口不是写死的。默认地址是 `http://localhost:11434`，但可
 
 ### 下载
 
-前往[最新正式发布页](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/latest)，或从下表下载适合自己机器的 v0.4.11 安装包。
+前往[最新正式发布页](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/latest)，或从下表下载适合自己机器的 v0.4.12 安装包。
 
 | 平台 | 安装包 |
 |------|--------|
-| macOS Apple Silicon | [TeXada_0.4.11_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_aarch64.dmg) |
-| macOS Intel | [TeXada_0.4.11_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64.dmg) |
-| Windows x64 | [TeXada_0.4.11_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_x64-setup.exe) |
-| Linux x64，Debian/Ubuntu | [TeXada_0.4.11_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.deb) |
-| Linux x64，AppImage | [TeXada_0.4.11_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/TeXada_0.4.11_amd64.AppImage) |
+| macOS Apple Silicon | [TeXada_0.4.12_aarch64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_aarch64.dmg) |
+| macOS Intel | [TeXada_0.4.12_x64.dmg](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_x64.dmg) |
+| Windows x64 | [TeXada_0.4.12_x64-setup.exe](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_x64-setup.exe) |
+| Linux x64，Debian/Ubuntu | [TeXada_0.4.12_amd64.deb](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_amd64.deb) |
+| Linux x64，AppImage | [TeXada_0.4.12_amd64.AppImage](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/TeXada_0.4.12_amd64.AppImage) |
 
-macOS 需要 13.3 或更新版本，两个 DMG 均已签名和公证。Windows 安装包未签名。模型权重安装后单独下载。发布清单列出五个安装包、对应的 SHA-256 校验值和安装验证报告。两个 Linux 安装包均在 Ubuntu 22.04 上通过离线启动与英文首屏检查，v0.4.10 的 x64 AppImage 也通过了 AppImageHub 复测。 [发布清单](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.11/release-manifest.json) · [Linux 安装指南](docs/linux-installation.md) · [目录复测](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626)
+macOS 需要 13.3 或更新版本，发布流程要求两个 DMG 均完成签名和公证。Windows 安装包未签名。模型权重安装后单独下载。可在发布清单中核对安装包的 SHA-256 校验值并查找安装验证报告。Linux 发布检查覆盖两种安装包在 Ubuntu 22.04 上的离线启动与英文首屏。v0.4.10 的 x64 AppImage 已通过 AppImageHub 复测。 [发布清单](https://github.com/CacinieP/TeXada-the-Math-Agent/releases/download/v0.4.12/release-manifest.json) · [Linux 安装指南](docs/linux-installation.md) · [目录复测](https://github.com/AppImage/appimage.github.io/pull/11396#issuecomment-6875598626)
 
 请对照原文检查生成结果。历史 Beta 记录中存在数学错误公式成功提交的情况，且缺少独立人工复核。详见 [评测限制](eval/known-gaps.md)。
 
-v0.4.11 使用 `AGPL-3.0-or-later`。`v0.3.6` 及更早产物为 `GPL-3.0-or-later`，`v0.3.7` 起为 `AGPL-3.0-or-later`。历史安装包见 [Release 列表](https://github.com/CacinieP/TeXada-the-Math-Agent/releases)。
+v0.4.12 使用 `AGPL-3.0-or-later`。`v0.3.6` 及更早产物为 `GPL-3.0-or-later`，`v0.3.7` 起为 `AGPL-3.0-or-later`。历史安装包见 [Release 列表](https://github.com/CacinieP/TeXada-the-Math-Agent/releases)。
 
 关闭主窗口会隐藏 TeXada，可通过托盘或现有快捷键恢复。需要停止应用时，请在菜单中选择 **Quit / 退出**。模型下载中断后可在设置中重试，已接收的数据支持续传，整批文件成功后才显示完成。关闭隐藏、退出记录和下载续传修复已随 v0.4.3 发布。[#50](https://github.com/CacinieP/TeXada-the-Math-Agent/issues/50) 跟踪 macOS 正常桌面会话中仍待完成的连续冷下载、窗口恢复和退出复验。
 
@@ -839,8 +845,10 @@ TeXada 的 release 安装包面向普通用户。你不需要安装 Python、Nod
 5. 需要识图时，进入 **OCR** 页签粘贴或拖入公式图片。文本和 OCR 使用同一个 4.7 模型；复制或插入前请对照候选结果。
 
 这条路线无需终端命令、Ollama 模型名或 API key。
-提示缺模型时，先完成**下载模型**；启动失败时查看服务状态信息，确认 `8080` 端口是否被占用。
-如有冲突，将 llama-server 地址改为可用的本机端口，保存后再次启动。
+提示缺模型时，先完成**下载模型**。
+
+如果 `http://127.0.0.1:8080` 已有其他模型在运行，点击**启动**即可。TeXada 会临时改用空闲的本机端口，并在**服务状态**中显示实际地址。已保存的地址保持不变，原有服务继续运行。
+如果冲突发生在自定义地址，请在**高级设置**中改用空闲端口，点击**保存**后再次**启动**。
 
 ### Ollama 快速启动
 
@@ -1039,6 +1047,7 @@ JSON 格式见 [docs/data-backup.md](docs/data-backup.md)。
 |------|--------|
 | 设置页显示 API/网络错误 | 重启 TeXada；如果仍存在，检查是否有其他进程占用 `127.0.0.1:18732` |
 | 状态是 `未连接` | 按所选后端，在设置中启动 llama-server，或打开 Ollama；核对相应地址与端口 |
+| llama-server 提示 `模型不可用` | 在设置中查看实际服务地址。默认端口已有其他模型时点击启动，自定义端口冲突时更换端口后保存并启动 |
 | llama-server 提示模型缺失 | 点击下载模型，等待权重与视觉投影文件全部下载完成 |
 | 状态是 `模型缺失` | 按状态 tooltip 拉取文本模型 |
 | 状态是 `文本可用 · OCR 缺模型` | 按状态 tooltip 拉取视觉模型 |

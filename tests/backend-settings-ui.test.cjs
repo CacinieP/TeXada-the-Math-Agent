@@ -21,7 +21,7 @@ function fixture() {
   const sent = [];
   let persisted = {...defaults};
   const context = {
-    els, savedBackend: null, savedLlamaSettings: null, backendSettingsSaving: false, DEFAULT_REQUEST_TIMEOUT_MS: 240000,
+    els, savedBackend: null, savedLlamaSettings: null, backendControlsBusy: false, DEFAULT_REQUEST_TIMEOUT_MS: 240000,
     document: {querySelectorAll: () => panels, getElementById: id => nodes[id]}, t: key => key,
     apiGetBackendSettings: async () => ({...persisted}),
     apiSaveBackendSettings: async payload => { sent.push({...payload}); persisted = {...persisted, ...payload}; return {...persisted}; },
@@ -123,7 +123,8 @@ test('unverified and failed inference stay visible without restarting API wait',
     const dot = {classList: {add: value => classes.add(value)}};
     const span = {};
     const statusDot = {querySelector: selector => selector === '.dot' ? dot : span};
-    const context = {els: {statusDot}, t: key => key, isTauri: false, apiJson: async () => info};
+    const context = {els: {statusDot}, t: key => key, isTauri: false, apiJson: async () => info,
+      backendControlsBusy: false, pendingStatus: null, isLlamaBackend: false};
     vm.createContext(context); vm.runInContext(statusSource + checkSource, context);
     assert.equal(await context.checkBackend(), true); // API reachable, inference not ready
     assert.equal(span.textContent, info.message);
@@ -131,4 +132,107 @@ test('unverified and failed inference stay visible without restarting API wait',
     assert.ok(classes.has('offline'));
     if (status === 'unverified') assert.ok(classes.has('warning'));
   }
+});
+
+const readyLlama = {
+  backend: 'llama_server', ready: true, status: 'ready', service_reachable: true,
+  model: 'MiniCPM-V-4.7-1B', endpoint: 'http://127.0.0.1:19117/v1',
+};
+const stoppedLlama = { ...readyLlama, status: 'stopped', ready: false, service_reachable: false };
+
+function llamaFixture() {
+  const { context, els } = fixture();
+  const classes = new Set();
+  const dot = { set className(value) { classes.clear(); }, classList: { add: value => classes.add(value) } };
+  const label = {};
+  els.statusDot = { querySelector: selector => selector === '.dot' ? dot : label };
+  els.llamaStatusText = {};
+  els.backendSelect.value = 'llama_server';
+  Object.assign(context, {
+    isTauri: true, pendingStatus: null, backendStartupPromise: null, isLlamaBackend: false,
+    savedBackend: 'llama_server', savedLlamaSettings: { host: '', binary: '', models: '' },
+    invoke: async () => readyLlama, apiJson: async () => readyLlama,
+  });
+  context.document.hasFocus = () => true;
+  const status = source.slice(source.indexOf('  function backendStatusText('), source.indexOf('  async function apiJson('));
+  const checks = source.slice(source.indexOf('  async function checkBackend('), source.indexOf('  function waitForBackendStartup('));
+  const service = source.slice(source.indexOf('  async function apiLlamaJson('), source.indexOf('  async function llamaPull('));
+  vm.runInContext(status + checks + service, context);
+  return { context, els, classes, label };
+}
+
+test('a reachable service or stale ready flag alone cannot turn the llama model badge green', async () => {
+  const { context, els, classes, label } = llamaFixture();
+  for (const overrides of [
+    { status: 'model_unavailable' }, { status: 'starting' }, { status: 'ok' },
+    { ready: false }, { ready: undefined }, { service_reachable: false }, { service_reachable: null },
+  ]) {
+    context.invoke = async () => ({ ...readyLlama, ...overrides, message: 'Wrong model', next_action: 'Start TeXada' });
+    assert.equal(await context.checkBackend(), true);
+    assert.ok(classes.has('warning') || classes.has('offline'));
+    assert.notEqual(label.textContent, readyLlama.model);
+    assert.match(els.statusDot.title, /Wrong model/);
+    assert.match(els.llamaStatusText.textContent, /Start TeXada/);
+  }
+});
+
+test('start and stop update both displays and invalidate stale in-flight status probes', async () => {
+  const { context, els, classes, label } = llamaFixture();
+  let answerProbe;
+  context.invoke = () => new Promise(resolve => { answerProbe = resolve; });
+  const earlier = context.checkBackend();
+  const paths = [];
+  context.apiJson = async (path, options) => {
+    paths.push(path);
+    assert.equal(options.method, 'POST');
+    return path.endsWith('/stop') ? stoppedLlama : { ...readyLlama, message: 'Alternate port' };
+  };
+  const starting = context.changeLlamaService('start');
+  assert.ok(classes.has('warning'));
+  assert.equal(els.btnLlamaStop.disabled, true);
+  await starting;
+  assert.equal(label.textContent, readyLlama.model);
+  assert.match(els.llamaStatusText.textContent, /19117.*Alternate port/);
+  assert.equal(els.btnLlamaStop.disabled, false);
+  await context.changeLlamaService('stop');
+  answerProbe(readyLlama);
+  await earlier;
+  assert.deepEqual(paths, ['/api/llama/start', '/api/llama/stop']);
+  assert.equal(label.textContent, 'status.stopped');
+  assert.ok(classes.has('offline'));
+  assert.match(els.llamaStatusText.textContent, /status.stopped/);
+});
+
+test('a failed start clears the old online state and preserves the launch error', async () => {
+  const { context, els, classes, label } = llamaFixture();
+  await context.checkBackend();
+  context.apiJson = async () => { throw new Error('GGUF failed to load'); };
+  await context.changeLlamaService('start');
+  assert.ok(classes.has('offline'));
+  assert.equal(label.textContent, 'llama.startFailed');
+  assert.match(els.statusDot.title, /GGUF failed to load/);
+  assert.match(els.llamaStatusText.textContent, /GGUF failed to load/);
+  assert.equal(els.btnLlamaStart.disabled, false);
+});
+
+test('polling notices a dead worker and settings save refreshes the header without focus changes', async () => {
+  const { context, els, classes, label } = llamaFixture();
+  await context.checkBackend();
+  let polls = 0;
+  context.invoke = async () => { polls++; return stoppedLlama; };
+  context.document.hidden = true;
+  await context.pollLlamaStatus();
+  assert.equal(polls, 0);
+  context.document.hidden = false;
+  await Promise.all([context.pollLlamaStatus(), context.pollLlamaStatus()]);
+  assert.equal(polls, 1);
+  assert.ok(classes.has('offline'));
+  context.apiJson = async path => {
+    assert.equal(path, '/api/llama/status');
+    return readyLlama;
+  };
+  await context.saveBackendSettings();
+  assert.equal(label.textContent, readyLlama.model);
+  assert.equal(classes.has('offline'), false);
+  assert.match(els.llamaStatusText.textContent, /19117/);
 });

@@ -13,12 +13,13 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 from texada.config import TeXadaConfig
-from texada.core.backend import list_models_url, probe_models_url
+from texada.core.backend import probe_llama_models
 
 TEXT_MODEL_FILE = "MiniCPM-V-4_7-1B-Q4_K_M.gguf"
 VISION_MODEL_FILE = TEXT_MODEL_FILE
@@ -34,6 +35,7 @@ PINNED_SHA256 = {
 }
 HASH_CHUNK = 1024 * 1024
 
+DEFAULT_LLAMA_HOST = "http://127.0.0.1:8080"
 MIN_BUILD = 11609  # Pinned and locally verified MiniCPM-V 4.7 runtime
 STARTUP_TIMEOUT_SECONDS = 60.0
 VERSION_TIMEOUT_SECONDS = 15.0
@@ -224,6 +226,7 @@ class LlamaServerManager:
     """Lifecycle and readiness for the built-in llama-server runtime."""
 
     def __init__(self, config: TeXadaConfig):
+        self._configured = config
         self.config = config
         self._process: asyncio.subprocess.Process | None = None
         self._windows_job: _WindowsJob | None = None
@@ -378,7 +381,7 @@ class LlamaServerManager:
             "--mmproj",
             str(mmproj),
             "--alias",
-            "MiniCPM-V-4.7-1B",
+            self.config.active_model_name,
             "--host",
             host,
             "--port",
@@ -430,37 +433,61 @@ class LlamaServerManager:
                 f"llama-server build {build} 过旧，MiniCPM-V 4.7 需要 build >= {MIN_BUILD}。"
             )
 
+    def _fallback_config(self) -> TeXadaConfig:
+        # Only the built-in default can move. Never redirect a custom endpoint.
+        if self.config.llama_server_host != DEFAULT_LLAMA_HOST:
+            raise LlamaServerError(self._unavailable_message() + "请更换端口后保存并启动。")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        return self.config.model_copy(update={"llama_server_host": f"http://127.0.0.1:{port}"})
+
+    def _unavailable_message(self) -> str:
+        return (
+            f"{self.config.llama_server_host} 已有服务响应，"
+            f"但未提供可用的 {self.config.active_model_name}。"
+        )
+
     async def start(self) -> bool:
         async with self._lifecycle_lock:
-            if self.is_running():
-                return True
-            await self._stop_owned_process()
             self._last_error = None
-            # A reachable service was not spawned by us. Attach without taking
-            # ownership, so stop/settings/shutdown cannot terminate it.
-            if await probe_models_url(self.config.active_base_url):
-                return True
+            if self.is_running():
+                models = await probe_llama_models(self.config)
+                if self.config.active_model_name in (models or []):
+                    return True
+            await self._stop_owned_process()
+            self.config = self._configured
             try:
+                # Never take ownership of an existing service or send requests
+                # to an unrelated model just because it answers /v1/models.
+                models = await probe_llama_models(self.config)
+                if models is not None:
+                    if self.config.active_model_name in models:
+                        return True
+                    self.config = self._fallback_config()
                 await self._check_version()
-                command = self._build_command()
-                await self._spawn_owned_process(
+                command = await asyncio.to_thread(self._build_command)
+                proc = await self._spawn_owned_process(
                     command,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
-                base = self.config.active_base_url
                 deadline = asyncio.get_running_loop().time() + STARTUP_TIMEOUT_SECONDS
                 while asyncio.get_running_loop().time() < deadline:
-                    if self._process.returncode is not None:
+                    if proc.returncode is not None:
                         raise LlamaServerError(
-                            f"llama-server 启动后退出 (exit {self._process.returncode})"
+                            f"llama-server 启动后退出 (exit {proc.returncode})"
                         )
-                    if await probe_models_url(base):
+                    models = await probe_llama_models(self.config)
+                    if proc.returncode is None and self.config.active_model_name in (models or []):
                         return True
+                    if models:
+                        raise LlamaServerError(self._unavailable_message())
                     await asyncio.sleep(0.5)
                 raise LlamaServerError(f"llama-server 启动超时 ({STARTUP_TIMEOUT_SECONDS:.0f}s)")
             except (Exception, asyncio.CancelledError) as exc:
                 await self._stop_owned_process()
+                self.config = self._configured
                 if isinstance(exc, asyncio.CancelledError):
                     self._last_error = "llama-server 启动被取消"
                     raise
@@ -541,12 +568,11 @@ class LlamaServerManager:
     async def stop(self) -> bool:
         async with self._lifecycle_lock:
             await self._stop_owned_process()
+            self.config = self._configured
             self._last_error = None
             return True
 
     async def ensure_ready(self) -> bool:
-        if await probe_models_url(self.config.active_base_url):
-            return True
         return await self.start()
 
     async def ensure_vision_ready(self) -> bool:
@@ -609,7 +635,6 @@ class LlamaServerManager:
         text_installed = text_present
         vision_installed = vision_present and mmproj_present
         installed = installed or []
-        running = running or self.is_running()
         mismatched = mismatched or []
         try:
             binary = str(self.resolve_binary())
@@ -620,7 +645,18 @@ class LlamaServerManager:
         ready = True
         message: str | None = None
         next_action: str | None = None
-        if binary is None:
+        if self._lifecycle_lock.locked():
+            status, ready = "starting", False
+            message = "llama-server 正在切换状态"
+        elif running and self.config.active_model_name not in installed:
+            status, ready = "model_unavailable", False
+            message = self._unavailable_message()
+            next_action = (
+                "点击启动，内置服务会临时改用空闲端口"
+                if self.config.llama_server_host == DEFAULT_LLAMA_HOST
+                else "请更换端口后保存并启动"
+            )
+        elif binary is None:
             status, ready = "missing_binary", False
             message = "未找到 llama-server 二进制"
             next_action = "在设置中指定 llama-server 路径"
@@ -628,6 +664,10 @@ class LlamaServerManager:
             status, ready = "model_hash_mismatch", False
             message = "模型文件校验和不匹配: " + ", ".join(mismatched)
             next_action = "重新下载模型以替换损坏或版本不符的文件"
+        elif not running and self.is_running():
+            status, ready = "unverified", False
+            message = "llama-server 进程仍在运行，模型尚未就绪"
+            next_action = "稍后重试，或停止后重新启动"
         elif not running:
             status, ready = "stopped", False
             message = "llama-server 未运行"
@@ -635,20 +675,23 @@ class LlamaServerManager:
         elif not text_installed:
             status, ready = "missing_model", False
             message = "文本模型未下载"
-            next_action = "下载 MiniCPM5-2B GGUF"
-        elif not vision_installed:
-            status, ready = "partial_ready", False
-            message = "文本可用，OCR 视觉模型未下载"
             next_action = "下载 MiniCPM-V 4.7 GGUF + mmproj"
+        elif not vision_installed:
+            status, ready = "missing_model", False
+            message = "缺少视觉投影文件"
+            next_action = "下载 MiniCPM-V 4.7 GGUF + mmproj"
+        elif self.config is not self._configured:
+            message = "默认端口 8080 已被占用，本次使用临时端口"
 
-        if self._last_error:
-            status, ready = "error", False
+        if self._last_error and not ready:
+            status = "error"
             message = self._last_error
-            next_action = "检查本地服务状态后重试启动或停止"
+            next_action = next_action or "检查本地服务状态后重试启动或停止"
 
         return {
             "status": status,
             "ready": ready,
+            "service_reachable": running,
             "backend": self.config.backend,
             "endpoint": self.config.active_base_url,
             "model": self.config.active_model_name,
@@ -680,11 +723,15 @@ class LlamaServerManager:
         Digest verification runs in ``aget_status``; this path reports the
         last computed verdict so a multi-GB model never blocks the caller.
         """
-        return self._build_status(self.is_running(), mismatched=self._cached_mismatch())
+        return self._build_status(False, mismatched=self._cached_mismatch())
 
     async def aget_status(self) -> dict:
         """Async status with a live endpoint probe and model listing."""
-        running = await probe_models_url(self.config.active_base_url)
-        installed = await list_models_url(self.config.active_base_url) if running else []
-        mismatched = await asyncio.to_thread(self._mismatched_pinned_models)
-        return self._build_status(running, installed, mismatched=mismatched)
+        config = self.config
+        installed, mismatched = await asyncio.gather(
+            probe_llama_models(config, timeout=0.65),
+            asyncio.to_thread(self._mismatched_pinned_models),
+        )
+        if config is not self.config:
+            installed = None
+        return self._build_status(installed is not None, installed, mismatched=mismatched)

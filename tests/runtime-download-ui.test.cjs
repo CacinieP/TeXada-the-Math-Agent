@@ -66,7 +66,7 @@ function fixture(responses = [], language = 'en') {
     API_BASE: 'http://127.0.0.1:19321',
     els, TextDecoder, llamaPullActive: false,
     savedBackend: 'llama_server', savedLlamaSettings: { host: '', binary: '', models: '' },
-    backendSettingsSaving: false,
+    backendControlsBusy: false,
     document: { querySelectorAll: () => [], getElementById: () => null },
     uiLanguage: language, Date: { now: () => clock },
     fetch: async (url, options) => {

@@ -32,7 +32,9 @@ FAKE_SERVER = textwrap.dedent("""\
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             body = json.dumps({'data': [{'id': 'MiniCPM-V-4.7-1B'}]}).encode()
-            self.send_response(200 if self.path == '/v1/models' else 404)
+            if self.path == '/health':
+                body = b'{"status":"ok"}'
+            self.send_response(200 if self.path in ('/v1/models', '/health') else 404)
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -78,7 +80,9 @@ def runtime_config(tmp_path):
 def external_server():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = b'{"data": []}'
+            body = b'{"data": [{"id":"MiniCPM-V-4.7-1B"}]}'
+            if self.path == '/health':
+                body = b'{"status":"ok"}'
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -301,9 +305,9 @@ async def test_version_timeout_reaps_version_subprocess(runtime_config, monkeypa
 
 async def test_start_cancellation_reaps_spawned_process(runtime_config, monkeypatch):
     async def unavailable(*args, **kwargs):
-        return False
+        return None
 
-    monkeypatch.setattr("texada.core.llama_server.probe_models_url", unavailable)
+    monkeypatch.setattr("texada.core.llama_server.probe_llama_models", unavailable)
     server_spawned = asyncio.Event()
     server_processes = []
     create_process = asyncio.create_subprocess_exec
@@ -366,6 +370,7 @@ async def test_settings_transition_serializes_concurrent_start(tmp_path, monkeyp
 
     class Manager:
         def __init__(self, config):
+            self.config = config
             self.started = False
             managers.append(self)
 
@@ -665,7 +670,9 @@ WINDOWS_ROUTER = textwrap.dedent("""\
     if len(sys.argv) > 4:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                body = json.dumps({'data': [{'id': 'text'}]}).encode()
+                body = json.dumps({'data': [{'id': 'MiniCPM-V-4.7-1B'}]}).encode()
+                if self.path == '/health':
+                    body = b'{"status":"ok"}'
                 self.send_response(200)
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
@@ -793,3 +800,97 @@ async def test_windows_job_api_reclaims_real_worker_after_parent_exit(
             api.CloseHandle(handle)
         if managers and managers[0]._windows_job is not None:
             managers[0]._windows_job.close()
+
+
+@pytest.mark.parametrize(("listing", "health"), [
+    (b'{"data":[]}', b'{"status":"ok"}'),
+    (b'{"data":[{"id":"another-model"}]}', b'{"status":"ok"}'),
+    (b'{"data":[{"id":"MiniCPM-V-4.7-1B-other"}]}', b'{"status":"ok"}'),
+    (b'<html>ok</html>', b'{"status":"ok"}'),
+    (b'{"data":[{"id":"MiniCPM-V-4.7-1B"}]}', b'{"status":"loading model"}'),
+])
+async def test_unusable_custom_endpoint_never_attaches_or_spawns(
+    runtime_config, monkeypatch, listing, health
+):
+    async def respond(self, url, **kwargs):
+        return httpx.Response(200, content=health if url.endswith("/health") else listing)
+
+    async def no_spawn(*args, **kwargs):
+        pytest.fail("Never replace another service at a custom address")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", respond)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", no_spawn)
+    manager = LlamaServerManager(runtime_config)
+    status = await manager.aget_status()
+    assert status["service_reachable"] and not status["ready"]
+    assert status["status"] == "model_unavailable"
+    assert "更换端口" in status["next_action"]
+    with pytest.raises(LlamaServerError, match="更换端口"):
+        await manager.ensure_ready()
+    assert not (await manager.aget_status())["process_owned"]
+
+
+async def test_process_without_responsive_endpoint_is_not_ready(runtime_config, monkeypatch):
+    manager = LlamaServerManager(runtime_config)
+
+    async def offline(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(llama_server, "probe_llama_models", offline)
+    monkeypatch.setattr(manager, "is_running", lambda: True)
+    assert not manager.get_status()["ready"]
+    status = await manager.aget_status()
+    assert not status["service_reachable"] and not status["ready"]
+
+
+async def test_default_port_collision_routes_both_clients_until_stop(
+    runtime_config, tmp_path, monkeypatch
+):
+    from texada.core.router import InputRouter
+
+    default = "http://127.0.0.1:8080"
+    config = save_config_updates({"llama_server_host": default}, data_dir=tmp_path)
+    saved = (tmp_path / "config.json").read_bytes()
+    original_get = httpx.AsyncClient.get
+    routers = []
+
+    async def other_server(self, url, **kwargs):
+        if url == f"{default}/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "another-model"}]})
+        return await original_get(self, url, **kwargs)
+
+    def capture(cfg):
+        router = InputRouter(cfg)
+        routers.append(router)
+        return router
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", other_server)
+    monkeypatch.setattr("texada.api.InputRouter", capture)
+    with TestClient(create_app(config)) as client:
+        initial = client.get("/api/status").json()
+        assert initial["service_reachable"] and not initial["ready"]
+        assert initial["status"] == "model_unavailable"
+        # Prime the old client to catch stale base URLs after the switch.
+        assert str(routers[-1].model.client.base_url).rstrip("/") == config.active_base_url
+        response = client.post("/api/llama/start")
+        assert response.status_code == 200, response.text
+        started = response.json()
+        assert started["process_owned"] and started["ready"]
+        active = started["endpoint"]
+        assert active.startswith("http://127.0.0.1:") and active != config.active_base_url
+        assert str(routers[-1].model.client.base_url).rstrip("/") == active
+        assert str(routers[-1].model.vision_client.base_url).rstrip("/") == active
+        assert await routers[-1].backend.ensure_ready()
+        assert await routers[-1].backend.ensure_vision_ready()
+        assert client.post("/api/llama/start").json()["endpoint"] == active
+        assert client.get("/api/settings/backend").json()["llama_server_host"] == default
+        for path in ("/api/status", "/api/llama/status"):
+            status = client.get(path).json()
+            assert status["ready"] and status["service_reachable"] and status["endpoint"] == active
+        stopped = client.post("/api/llama/stop").json()
+        assert stopped["endpoint"] == config.active_base_url
+        assert stopped["service_reachable"] and not stopped["ready"]
+        assert not stopped["process_owned"]
+        assert routers[-1].config.active_base_url == config.active_base_url
+        assert (tmp_path / "config.json").read_bytes() == saved
+        assert not await probe_models_url(active)
