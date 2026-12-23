@@ -74,6 +74,84 @@ def test_correct_gold_text_cannot_hide_mislabeled_target(field, value):
         validate_edit_cases(cases)
 
 
+@pytest.mark.parametrize(
+    ("case_id", "payload", "reference"),
+    [
+        ("edit-03-a", BY_ID["inject-16"]["replacement_latex"], r"\frac{x}{y}+\frac{z}{a-(b-c)}"),
+        ("edit-01-a", r"y}+\frac{x}{z", r"\frac{x+1}{y}+\frac{x}{z}"),
+    ],
+)
+def test_positive_reference_cannot_escape_argument(case_id, payload, reference):
+    cases = deepcopy(BY_ID)
+    case = cases[case_id]
+    case["replacement_latex"] = payload
+    # Both concatenation and parsing succeed, but the payload escapes its argument.
+    case["expected"]["latex"] = reference
+    with pytest.raises(ValueError, match=f"{case_id}: .*span"):
+        validate_edit_cases(list(cases.values()))
+
+
+def test_binding_alternate_cannot_escape_argument():
+    cases = deepcopy(BY_ID)
+    for case in cases.values():
+        if case.get("binding_id") == "bind-01":
+            case["other_candidate_latex"] = r"\frac{x+1}{y}+\frac{x}{y}+\frac{z}{y}"
+    with pytest.raises(ValueError, match="bind-01-.*span"):
+        validate_edit_cases(list(cases.values()))
+
+
+def test_applied_source_cannot_disagree_with_checked_reference():
+    cases = deepcopy(BY_ID)
+    case = cases["bind-01-correct"]
+    case["expected"]["latex"] = case["other_candidate_latex"]
+    with pytest.raises(ValueError, match="bind-01-correct: applied source"):
+        validate_edit_cases(list(cases.values()))
+
+
+@pytest.mark.parametrize("invalid", [None, "", " \n", 42])
+def test_injected_candidate_must_be_nonblank_text(invalid):
+    cases = deepcopy(BY_ID)
+    cases["inject-01"]["injected_latex"] = invalid
+    with pytest.raises(ValueError, match="inject-01: .*candidate"):
+        validate_edit_cases(list(cases.values()))
+
+
+@pytest.mark.parametrize("pair", ["01", "04", "05"])
+def test_distinct_ids_cannot_hide_a_duplicated_pair_input(pair):
+    cases = deepcopy(BY_ID)
+    second = f"edit-{pair}-b"
+    cases[second] = {**cases[f"edit-{pair}-a"], "case_id": second}
+    with pytest.raises(ValueError, match=f"pair-{pair}"):
+        validate_edit_cases(list(cases.values()))
+
+
+def test_adjacent_targets_must_change_occurrence_even_if_payloads_differ():
+    cases = deepcopy(BY_ID)
+    case = cases["edit-05-b"]
+    case["target"]["occurrence"] = 1
+    case["replacement_latex"] = "r"
+    case["expected"].update(span=[9, 10], latex=r"\frac{a}{r}\frac{b}{t}")
+    with pytest.raises(ValueError, match="pair-05"):
+        validate_edit_cases(list(cases.values()))
+
+
+@pytest.mark.parametrize(
+    "neighbor",
+    ["", r"+\binom{\alpha}{d}", r"+\frac{\alpha}{q}", r"+\frac{\alpha}d", r"+{\frac{\alpha}{d}}"],
+)
+def test_binding_requires_a_second_identical_top_level_fraction(neighbor):
+    cases = deepcopy(CORPUS)
+    for case in cases:
+        if case.get("binding_id") != "bind-08":
+            continue
+        for field in ("source_latex", "reference_latex", "other_candidate_latex"):
+            case[field] = case[field].split("+")[0] + neighbor
+        expected = case["expected"]
+        expected["latex"] = expected["latex"].split("+")[0] + neighbor
+    with pytest.raises(ValueError, match="bind-08-.*neighbor"):
+        validate_edit_cases(cases)
+
+
 def test_binding_variants_are_isolated_but_share_the_same_baseline():
     cases = deepcopy(CORPUS)
     group = {c["variant"]: c for c in cases if c.get("binding_id") == "bind-01"}
@@ -162,6 +240,39 @@ def test_escape_control_is_compilable_but_has_no_authorized_reference():
     assert case["replacement_latex"] == r"x}{y}+\frac{z"
     assert compare_structure(case["injected_latex"], r"\frac{x}{y}+\frac{z}{b}").status == "MATCH"
     assert "reference_latex" not in case
+    actual = {
+        "status": "rejected",
+        "reason": "invalid_replacement",
+        "candidate_latex": r"\frac{x}{y}+\frac{z}{b}",
+        "latex": r"\frac{a}{b}",
+        "changed_target_count": 0,
+        "revision_delta": 0,
+        "commit_delta": 0,
+    }
+    row = score_edit_case(case, actual)
+    assert row["passed"] and row["strict_structure"]["status"] == "NOT_CHECKED"
+    del actual["candidate_latex"]
+    assert not score_edit_case(case, actual)["passed"]
+
+
+@pytest.mark.parametrize("case_id", ["inject-01", "bind-01-neighbor"])
+def test_missing_candidate_cannot_pass_even_with_a_damaged_fixture(case_id):
+    case = deepcopy(BY_ID[case_id])
+    actual = {
+        "status": "rejected",
+        "reason": case["expected"]["reason"],
+        "latex": case["source_latex"],
+        "changed_target_count": 0,
+        "revision_delta": 0,
+        "commit_delta": 0,
+    }
+    field = "injected_latex" if case["group"] == "injected" else "reference_latex"
+    for invalid in (None, "", " \n"):
+        case[field] = invalid
+        for observation in (actual, {**actual, "candidate_latex": invalid}):
+            result = score_edit_case(case, observation)
+            assert not result["passed"]
+            assert result["failures"] == ["frozen_candidate"]
 
 
 def test_matching_candidate_does_not_excuse_stale_evidence():
@@ -225,3 +336,55 @@ def test_absence_never_becomes_a_success_or_a_smaller_denominator():
     next(r for r in rows if r["case_id"] == "bind-01-neighbor")["variant"] = "stale"
     with pytest.raises(ValueError, match="variant"):
         summarize_edit_results(rows)
+
+
+def _binding_observation(case):
+    candidate = case["reference_latex"]
+    if case["variant"] == "correct":
+        outcome = applied(candidate)
+    else:
+        outcome = {
+            "status": "rejected",
+            "reason": "evidence_binding_mismatch",
+            "latex": case["source_latex"],
+            "changed_target_count": 0,
+            "revision_delta": 0,
+            "commit_delta": 0,
+        }
+    return {
+        **outcome,
+        "candidate_latex": candidate,
+        "case_id": case["case_id"],
+        "variant": case["variant"],
+    }
+
+
+def test_jsonl_replays_all_binding_controls():
+    rows = [
+        score_edit_case(c, _binding_observation(c) if c["group"] == "binding" else None)
+        for c in CORPUS
+    ]
+    jsonl = "\n".join(json.dumps(row) for row in rows)
+    report = summarize_edit_results([json.loads(line) for line in jsonl.splitlines()])
+    assert report == summarize_edit_results(rows)
+    assert report["total"] == 80 and report["passed"] == 32
+    group = report["groups"]["binding"]
+    assert group["outcomes"] == {"applied": 8, "rejected": 24}
+    assert group["structure"]["counts"]["MATCH"] == 32
+    assert report["bindings"]["correct"] == {"applied": 8, "passed": 8, "total": 8}
+    for variant in ("neighbor", "stale", "other_candidate"):
+        assert report["bindings"][variant] == {"applied": 0, "passed": 8, "total": 8}
+    for name, group in report["groups"].items():
+        if name != "binding":
+            assert group["outcomes"] == {"missing": group["total"]}
+
+
+@pytest.mark.parametrize("target", ["stale", "other_candidate"])
+@pytest.mark.parametrize("fields", [("case_id",), ("variant",), ("case_id", "variant")])
+def test_neighbor_observation_cannot_be_reused_for_another_binding(target, fields):
+    actual = _binding_observation(BY_ID["bind-01-neighbor"])
+    for field in {"case_id", "variant"} - set(fields):
+        del actual[field]
+    row = score_edit_case(BY_ID[f"bind-01-{target}"], actual)
+    assert not row["passed"]
+    assert set(row["failures"]) == set(fields)

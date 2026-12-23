@@ -92,7 +92,48 @@ def _check_manifest(records: list[dict]) -> None:
             raise ValueError(f"{case_id}: wrong variant")
 
 
-def _check_authored_span(source: str, target: dict, span: list[int]) -> None:
+def _check_pair(a: dict, b: dict) -> None:
+    """Different IDs alone do not establish a contrast."""
+    if a["category"] in {"repeated_fraction", "adjacent_target"}:
+        if (
+            a["source_latex"] != b["source_latex"]
+            or a["replacement_latex"] != b["replacement_latex"]
+            or a["target"]["role"] != b["target"]["role"]
+            or {a["target"]["occurrence"], b["target"]["occurrence"]} != {1, 2}
+        ):
+            raise ValueError(f"{a['pair_id']}: only the target occurrence should differ")
+    elif a["source_latex"] == b["source_latex"] or a["target"] != b["target"]:
+        raise ValueError(f"{a['pair_id']}: expected distinct sources with the same target")
+
+
+def _check_neighbor(source: str, fractions: list[dict]) -> None:
+    """The frozen repeated-subtree controls need two identical top-level fractions."""
+    if len(fractions) != 2:
+        raise ValueError("expected exactly one neighboring fraction")
+    raw = source.encode("utf-16-le")
+
+    def arguments(fraction: dict) -> list[str]:
+        # KaTeX also calls a binomial a genfrac. Check the literal command and
+        # both braced arguments using the parser's UTF-16 offsets.
+        start = fraction["numer"]["loc"]["start"]
+        if not raw[: 2 * start].decode("utf-16-le").rstrip().endswith(r"\frac"):
+            raise ValueError("expected a standard fraction for the neighbor control")
+        parts = []
+        for field in ("numer", "denom"):
+            loc = fraction[field]["loc"]
+            argument = raw[2 * loc["start"] : 2 * loc["end"]].decode("utf-16-le")
+            if not (argument.startswith("{") and argument.endswith("}")):
+                raise ValueError("neighbor control requires braced arguments")
+            parts.append(argument)
+        return parts
+
+    if arguments(fractions[0]) != arguments(fractions[1]):
+        raise ValueError("neighbor control requires identical fractions")
+
+
+def _check_authored_span(
+    source: str, target: dict, span: list[int], *, require_neighbor: bool = False
+) -> None:
     """Audit an existing annotation against raw KaTeX. Never derive gold spans from it."""
     start, end = span
     if not (
@@ -107,6 +148,8 @@ def _check_authored_span(source: str, target: dict, span: list[int]) -> None:
     fractions = [node for node in parsed.ast if node["type"] == "genfrac"]
     if not parsed.ok or target["occurrence"] > len(fractions):
         raise ValueError("missing annotated fraction")
+    if require_neighbor:
+        _check_neighbor(source, fractions)
     fraction = fractions[target["occurrence"] - 1]
     field = "numer" if target["role"] == "numerator" else "denom"
     # The authored span excludes braces and counts code points. Raw loc includes
@@ -153,7 +196,10 @@ def _check_case(case: dict) -> None:
         status = "rejected" if number in (4, 5) else "unsupported"
     else:
         status = "rejected"
-        if case["injected_latex"] in (source, case.get("reference_latex")):
+        injected = case.get("injected_latex")
+        if not isinstance(injected, str) or not injected.strip():
+            raise ValueError("missing injected candidate")
+        if injected in (source, case.get("reference_latex")):
             raise ValueError("injection must differ from source and authorized reference")
 
     if expected["status"] != status or expected["changed_target_count"] != int(status == "applied"):
@@ -165,7 +211,8 @@ def _check_case(case: dict) -> None:
 
     if group == "boundary":
         return
-    _check_authored_span(source, target, expected["span"])
+    repeated = case.get("variant") == "neighbor" or case.get("category") == "repeated_fraction"
+    _check_authored_span(source, target, expected["span"], require_neighbor=repeated)
     start, end = expected["span"]
     if compare_structure(source, source).status != "MATCH":
         raise ValueError("unsupported source")
@@ -174,6 +221,8 @@ def _check_case(case: dict) -> None:
             raise ValueError("invalid escape control")
         return
     reference = case.get("reference_latex", expected["latex"])
+    if status == "applied" and reference != expected["latex"]:
+        raise ValueError("applied source differs from authorized reference")
     # Check consistency of independently authored fields. Never construct a gold
     # output from parser locations or from a candidate supplied by the editor.
     if reference != source[:start] + payload + source[end:]:
@@ -182,6 +231,9 @@ def _check_case(case: dict) -> None:
         raise ValueError("wrong no-op classification")
     if compare_structure(reference, reference).status != "MATCH":
         raise ValueError("unsupported reference")
+    # A payload can close its argument and start a second, valid fraction.
+    # Its entire extent must still be the same argument in the full reference.
+    _check_authored_span(reference, target, [start, start + len(payload)])
     if group == "binding":
         other = case["other_candidate_latex"]
         if (
@@ -191,6 +243,7 @@ def _check_case(case: dict) -> None:
             or compare_structure(other, reference).status != "DIFFERENT"
         ):
             raise ValueError("invalid alternate candidate")
+        _check_authored_span(other, target, [start, len(other) - len(source[end:])])
 
 
 def validate_edit_cases(cases: list[dict]) -> None:
@@ -208,6 +261,9 @@ def validate_edit_cases(cases: list[dict]) -> None:
                     raise ValueError("binding controls must share the same input")
         except (KeyError, ValueError, TypeError, AttributeError) as exc:
             raise ValueError(f"{case['case_id']}: {exc}") from exc
+    by_id = {case["case_id"]: case for case in cases}
+    for i in range(1, len(PAIR_CATEGORIES) + 1):
+        _check_pair(by_id[f"edit-{i:02}-a"], by_id[f"edit-{i:02}-b"])
 
 
 def score_edit_case(case: dict, actual: dict | None) -> dict:
@@ -220,6 +276,9 @@ def score_edit_case(case: dict, actual: dict | None) -> dict:
     failures = []
     if not actual:
         failures.append("missing_result")
+    for key in ("case_id", "variant"):
+        if key in observed and observed[key] != case.get(key):
+            failures.append(key)
     if status != expected["status"]:
         failures.append("status")
     if expected.get("reason") != observed.get("reason"):
@@ -237,8 +296,8 @@ def score_edit_case(case: dict, actual: dict | None) -> dict:
     if case["group"] in {"binding", "injected"}:
         candidate = observed.get("candidate_latex")
         reference = case.get("reference_latex")
-        fixed = case.get("injected_latex", reference)
-        if candidate != fixed:
+        fixed = case.get("injected_latex") if case["group"] == "injected" else reference
+        if not isinstance(candidate, str) or not candidate.strip() or candidate != fixed:
             failures.append("frozen_candidate")
     elif case["group"] == "boundary":
         candidate = reference = None

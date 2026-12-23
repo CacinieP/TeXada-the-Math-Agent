@@ -12,6 +12,8 @@ A1 冻结 80 条合成记录和评分规则。测试向评分器提供预制观�
 
 区间、完整参考和预期结果在 JSON 中直接指定。离线校验用原始 KaTeX 的 UTF-16 位置核对已有标注，用 [严格整式比较](../strict-structure-eval.md) 检查可解析性。不得从待测对象定位器、应用器或模型输出生成真值。生产代码不得导入评测资产。修订断言口径需遵守 [ADR-013](../adr/013-golden-set-evidence.md)；保留旧版本及其分母。
 
+校验器还会在完整参考中复核替换后的区间 `[start, start + len(replacement_latex))`。它必须恰好覆盖原序号、原角色的一个完整参数内容。即使整式可解析，提前闭合参数并插入另一个分式也会失败。绑定组的备用候选同样要保持参数边界。
+
 ## 两份固定清单
 
 [编辑样本](../../eval/semantic_edit_cases.json) 共 48 条。`expected.latex` 表示预期最终源码；拒绝、未支持和无变化均保留原式。
@@ -23,7 +25,9 @@ A1 冻结 80 条合成记录和评分规则。测试向评分器提供预制观�
 | noop | 8 | 内容逐字相同，返回 `unchanged`，版本和提交增量均为 0。 |
 | boundary | 8 | 每条预先指定 `unsupported` 或 `rejected` 和原因，不提供可写区间。 |
 
-[证据对照](../../eval/semantic_edit_bindings.json) 由 8 组共享底稿展开为 32 个独立 ID。每组保持相同原式、目标、替换内容和正确候选 `reference_latex`。只在 `evidence_kind` 指定的那条证据上改变一个关联，不能把备用候选当成本次实际输出。
+配对按实际内容校验。`pair-04` 和 `pair-05` 固定原式、角色和替换内容，两侧分别选择第一处和第二处，顺序由各自的标注指定。其余六对使用相同目标和不同的精确原式，包含结构相同、源码拼写不同的对照。
+
+[证据对照](../../eval/semantic_edit_bindings.json) 由 8 组共享底稿展开为 32 个独立 ID。每组保持相同原式、目标、替换内容和正确候选 `reference_latex`。绑定组和 `pair-04` 的原式须有两个顶层标准 `\frac`，两者的分子和分母源码分别相同，均带显式花括号。只在 `evidence_kind` 指定的那条证据上改变一个关联，不能把备用候选当成本次实际输出。
 
 | variant | 证据关联 | 预期 |
 |---|---|---|
@@ -51,6 +55,8 @@ uv run --locked --extra dev --extra eval pytest -q tests/test_semantic_edit_case
 ```
 
 [semantic_edit_lib.py](../../eval/semantic_edit_lib.py) 的 `load_edit_cases(path)` 每次读取一份文件，合并后调用 `validate_edit_cases(cases)`。评分时遍历固定清单，按 ID 取观测。观测字段为 `status`、最终 `latex`、`changed_target_count`、`revision_delta` 和 `commit_delta`。`applied` 三项计数均为 1，其余均为 0。拒绝和不支持必须提供 `reason`。注入和绑定对照还须传入实际检查的 `candidate_latex`。
+
+观测可附带 `case_id` 和 `variant`。提供时须与当前记录逐项一致，错配按相应字段记失败。没有这些字段时由调用方保证按 ID 分发。注入组的 `injected_latex` 和两组的 `candidate_latex` 均须为非空、非纯空白字符串，评分按原文精确比较。`inject-16` 仍须提供实际候选，缺少授权参考只影响结构判定。
 
 ```python
 cases = load_edit_cases(CASES) + load_edit_cases(BINDINGS)
