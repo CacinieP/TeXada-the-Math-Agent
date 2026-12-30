@@ -295,3 +295,50 @@ def test_installed_api_contract_serializes_terminal_as_final_ndjson(tmp_path, pa
     events = [json.loads(line) for line in response.text.splitlines()]
     assert events[-1] == {"all_done": True, "success": True}
     assert sum(bool(event.get("all_done")) for event in events) == 1
+
+
+@pytest.mark.parametrize("mirror", [True, False])
+async def test_connect_error_identifies_host_and_next_action(tmp_path, mirror):
+    def fail(request):
+        raise httpx.ConnectError("", request=request)
+
+    events = [
+        e async for e in download.download_model(
+            "text", tmp_path, mirror=mirror, client_factory=factory(fail)
+        )
+    ]
+    message = events[-1]["error"]
+    assert "ConnectError" in message and "代理" in message
+    assert ("hf-mirror.com" if mirror else "huggingface.co") in message
+    assert ("关闭镜像" if mirror else "启用") in message
+
+
+async def test_proxy_configuration_is_honored_without_echoing_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("https_proxy", "invalid://secret:private@proxy.test")
+    events = [e async for e in download.download_all(tmp_path)]
+    assert events[-1]["success"] is False
+    assert "代理" in events[-1]["error"]
+    assert "private" not in str(events)
+
+
+def test_mirror_preference_survives_restart_and_explicit_false_overrides(tmp_path, monkeypatch):
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    calls = []
+
+    async def record(dest_dir, *, mirror):
+        calls.append(mirror)
+        yield {"all_done": True, "success": True}
+
+    monkeypatch.setattr("texada.api.download_all", record)
+    settings = "/api/settings/backend"
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        assert client.get(settings).json()["hf_mirror"] is False
+        assert client.post(settings, json={"hf_mirror": True}).json()["hf_mirror"] is True
+    assert json.loads((tmp_path / "config.json").read_text())["hf_mirror"] is True
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        assert client.get(settings).json()["hf_mirror"] is True
+        for payload in ({}, {"mirror": False}, {"mirror": True}):
+            assert client.post("/api/llama/pull", json=payload).status_code == 200
+    assert calls == [True, False, True]

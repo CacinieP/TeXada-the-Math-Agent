@@ -24,6 +24,7 @@ SAVED_CONFIG_FIELDS = frozenset({
     "llama_server_host",
     "llama_server_binary",
     "llama_models_dir",
+    "hf_mirror",
     "llama_context_size",
     "llama_gpu_layers",
     "llama_models_max",
@@ -97,10 +98,12 @@ class TeXadaConfig(BaseSettings):
     llama_server_host: str = "http://127.0.0.1:8080"
     llama_server_binary: str = ""  # empty = packaged path or PATH lookup
     llama_models_dir: str = ""  # empty = <data_dir>/models
+    hf_mirror: bool = False
     llama_context_size: int = 8192
     llama_gpu_layers: int = 99  # Metal: full offload
     llama_models_max: int = 1  # router: max simultaneously resident models
     llama_idle_sleep_seconds: int = 300  # idle sleep before VRAM release (-1 disables)
+    # Ollama tags only. The built-in server uses the pinned active_model_name.
     model_name: str = "hf.co/openbmb/MiniCPM5-2B-GGUF:Q4_K_M"  # Text: MiniCPM5-2B
     vision_model_name: str = "openbmb/minicpm-v4.6:latest"  # MiniCPM-V 4.6 OCR
     openai_base_url: str = ""

@@ -15,7 +15,7 @@ const defaults = {
 };
 function fixture() {
   const panels = ['llama_server', 'ollama', 'openai_compatible', 'llama_server', 'llama_server'].map(backendPanel => ({dataset: {backendPanel}, hidden: false}));
-  const els = {};
+  const els = {hfMirrorInput: {checked: false}};
   for (const name of ['backendSelect', 'ollamaHostInput', 'localModelInput', 'localVisionModelInput', 'openaiEndpointInput', 'openaiModelInput', 'openaiVisionModelInput', 'openaiVisionEndpointInput', 'openaiVisionKeyInput', 'openaiKeyInput', 'inferenceTimeoutInput', 'apiTimeoutInput', 'llamaHostInput', 'llamaBinaryInput', 'llamaModelsDirInput', 'backendSaveStatus', 'btnLlamaStart', 'btnLlamaStop', 'btnLlamaPull']) els[name] = { value: '', disabled: false, textContent: '' };
   const nodes = {'backend-save-note': {hidden: false}, 'btn-save-backend': {disabled: false}};
   const sent = [];
@@ -150,7 +150,7 @@ function llamaFixture() {
   els.backendSelect.value = 'llama_server';
   Object.assign(context, {
     isTauri: true, pendingStatus: null, backendStartupPromise: null, isLlamaBackend: false,
-    savedBackend: 'llama_server', savedLlamaSettings: { host: '', binary: '', models: '' },
+    savedBackend: 'llama_server', savedLlamaSettings: { host: '', binary: '', models: '', mirror: false },
     invoke: async () => readyLlama, apiJson: async () => readyLlama,
   });
   context.document.hasFocus = () => true;
@@ -235,4 +235,20 @@ test('polling notices a dead worker and settings save refreshes the header witho
   assert.equal(label.textContent, readyLlama.model);
   assert.equal(classes.has('offline'), false);
   assert.match(els.llamaStatusText.textContent, /19117/);
+});
+
+test('mirror selection is saved only by the built-in backend and restored on reload', async () => {
+  const f = fixture(); await f.context.loadBackendSettings();
+  assert.equal(f.els.hfMirrorInput.checked, false);
+  f.els.hfMirrorInput.checked = true;
+  f.context.updateLlamaSectionVisibility();
+  assert.equal(f.els.btnLlamaPull.disabled, true);
+  await f.context.saveBackendSettings();
+  assert.equal(f.sent[0].hf_mirror, true);
+  assert.equal(f.els.btnLlamaPull.disabled, false);
+  f.els.hfMirrorInput.checked = false;
+  f.els.backendSelect.value = 'ollama'; await f.context.saveBackendSettings();
+  assert.equal('hf_mirror' in f.sent[1], false);
+  await f.context.loadBackendSettings();
+  assert.equal(f.els.hfMirrorInput.checked, true);
 });

@@ -226,6 +226,7 @@ class BackendSettingsResponse(BaseModel):
     llama_server_host: str
     llama_server_binary: str
     llama_models_dir: str
+    hf_mirror: bool
     llama_context_size: int
     llama_gpu_layers: int
     llama_models_max: int
@@ -239,6 +240,7 @@ class BackendSettingsUpdate(BaseModel):
     llama_server_host: str | None = Field(default=None, max_length=500)
     llama_server_binary: str | None = Field(default=None, max_length=500)
     llama_models_dir: str | None = Field(default=None, max_length=500)
+    hf_mirror: bool | None = None
     llama_context_size: int | None = Field(default=None, ge=512, le=131072)
     llama_gpu_layers: int | None = Field(default=None, ge=-1, le=999)
     llama_models_max: int | None = Field(default=None, ge=1, le=8)
@@ -257,7 +259,7 @@ class BackendSettingsUpdate(BaseModel):
 
 
 class LlamaPullRequest(BaseModel):
-    mirror: bool = False
+    mirror: bool | None = None
 
 
 class UiSettingsResponse(BaseModel):
@@ -387,6 +389,7 @@ def _settings_response(config: TeXadaConfig) -> BackendSettingsResponse:
         llama_server_host=config.llama_server_host,
         llama_server_binary=config.llama_server_binary,
         llama_models_dir=config.llama_models_dir,
+        hf_mirror=config.hf_mirror,
         llama_context_size=config.llama_context_size,
         llama_gpu_layers=config.llama_gpu_layers,
         llama_models_max=config.llama_models_max,
@@ -876,12 +879,13 @@ def create_app(config: TeXadaConfig | None = None) -> FastAPI:
     async def llama_pull(req: LlamaPullRequest):
         _require_llama_backend()
         dest_dir = llama_mgr.models_dir
+        mirror = config.hf_mirror if req.mirror is None else req.mirror
 
         async def event_stream():
             # Concurrent streams must not share and rename the same .part files.
             # Keep lifecycle controls responsive while serializing only downloads.
             async with download_lock:
-                async for event in download_all(dest_dir, mirror=req.mirror):
+                async for event in download_all(dest_dir, mirror=mirror):
                     yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(event_stream(), media_type="application/x-ndjson")

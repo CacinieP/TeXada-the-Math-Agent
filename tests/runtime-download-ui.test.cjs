@@ -47,6 +47,7 @@ function fixture(responses = [], language = 'en') {
   let refreshes = 0;
   const els = {
     backendSelect: { value: 'llama_server' },
+    hfMirrorInput: { checked: false },
     llamaHostInput: { value: '' }, llamaBinaryInput: { value: '' }, llamaModelsDirInput: { value: '' },
     btnLlamaPull: {
       disabled: false,
@@ -65,7 +66,7 @@ function fixture(responses = [], language = 'en') {
   const context = {
     API_BASE: 'http://127.0.0.1:19321',
     els, TextDecoder, llamaPullActive: false,
-    savedBackend: 'llama_server', savedLlamaSettings: { host: '', binary: '', models: '' },
+    savedBackend: 'llama_server', savedLlamaSettings: { host: '', binary: '', models: '', mirror: false },
     backendControlsBusy: false,
     document: { querySelectorAll: () => [], getElementById: () => null },
     uiLanguage: language, Date: { now: () => clock },
@@ -308,4 +309,15 @@ test('completion cannot enable a download button while its saved settings are di
   assert.equal(f.els.btnLlamaPull.disabled, true);
   f.els.llamaModelsDirInput.value = ''; f.context.updateLlamaSectionVisibility();
   assert.equal(f.els.btnLlamaPull.disabled, false);
+});
+
+test('the mirror checkbox changes the actual pull request', async () => {
+  const controlled = controlledStream();
+  controlled.enqueue(new TextEncoder().encode(JSON.stringify(COMPLETE)));
+  controlled.close();
+  const f = fixture([{controlled}]);
+  f.els.hfMirrorInput.checked = f.context.savedLlamaSettings.mirror = true;
+  await f.start();
+  assert.deepEqual(JSON.parse(f.requests[0].options.body), {mirror: true});
+  assertRecovered(f, controlled);
 });

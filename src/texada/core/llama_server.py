@@ -697,7 +697,8 @@ class LlamaServerManager:
             "model": self.config.active_model_name,
             "vision": self.config.active_vision_model_name,
             "message": message,
-            "missing_models": [
+            # The built-in text and vision roles share a single weights file.
+            "missing_models": list(dict.fromkeys(
                 name
                 for name, present in (
                     (TEXT_MODEL_FILE, text_present),
@@ -705,7 +706,7 @@ class LlamaServerManager:
                     (VISION_MMPROJ_FILE, mmproj_present),
                 )
                 if not present
-            ],
+            )),
             "text_model_installed": text_installed,
             "vision_model_installed": vision_installed,
             "pinned_hash_mismatch": mismatched,

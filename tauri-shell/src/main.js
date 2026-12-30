@@ -244,6 +244,7 @@
       'settings.llamaModelsDir': '模型目录',
       'settings.llamaModelsDirDesc': '留空则使用 ~/.texada/models',
       'settings.llamaServiceTitle': '本地推理服务（llama-server）',
+      'settings.hfMirror': '使用镜像下载模型（hf-mirror.com）',
       'settings.llamaStatus': '服务状态',
       'action.llamaStart': '启动',
       'action.llamaStop': '停止',
@@ -505,6 +506,7 @@
       'settings.llamaModelsDir': 'Model directory',
       'settings.llamaModelsDirDesc': 'Leave blank to use ~/.texada/models',
       'settings.llamaServiceTitle': 'Local inference service (llama-server)',
+      'settings.hfMirror': 'Download models via hf-mirror.com',
       'settings.llamaStatus': 'Service status',
       'action.llamaStart': 'Start',
       'action.llamaStop': 'Stop',
@@ -666,6 +668,7 @@
     llamaBinaryInput: document.getElementById('llama-binary-input'),
     llamaModelsDirInput: document.getElementById('llama-models-dir-input'),
     llamaServiceSection: document.getElementById('llama-service-section'),
+    hfMirrorInput: document.getElementById('hf-mirror-input'),
     llamaStatusText: document.getElementById('llama-status-text'),
     btnLlamaStart: document.getElementById('btn-llama-start'),
     btnLlamaStop: document.getElementById('btn-llama-stop'),
@@ -1712,7 +1715,7 @@
   if (els.backendSelect) {
     els.backendSelect.addEventListener('change', updateLlamaSectionVisibility);
   }
-  for (const input of [els.llamaHostInput, els.llamaBinaryInput, els.llamaModelsDirInput]) {
+  for (const input of [els.llamaHostInput, els.llamaBinaryInput, els.llamaModelsDirInput, els.hfMirrorInput]) {
     if (input) input.addEventListener('input', updateLlamaSectionVisibility);
   }
 
@@ -1989,6 +1992,7 @@
       els.llamaHostInput.value = cfg.llama_server_host || '';
       els.llamaBinaryInput.value = cfg.llama_server_binary || '';
       els.llamaModelsDirInput.value = cfg.llama_models_dir || '';
+      els.hfMirrorInput.checked = cfg.hf_mirror === true;
       savedLlamaSettings = llamaSettingsDraft();
       requestTimeoutMs = Number(cfg.api_request_timeout_seconds) * 1000 || DEFAULT_REQUEST_TIMEOUT_MS;
       els.openaiKeyInput.placeholder = cfg.openai_api_key_set ? t('settings.keySavedPlaceholder') : t('settings.keyEnterPlaceholder');
@@ -2024,6 +2028,7 @@
         llama_server_host: els.llamaHostInput.value.trim(),
         llama_server_binary: els.llamaBinaryInput.value.trim(),
         llama_models_dir: els.llamaModelsDirInput.value.trim(),
+        hf_mirror: els.hfMirrorInput.checked,
       });
     } else if (backend === 'ollama') {
       Object.assign(payload, {
@@ -2053,6 +2058,7 @@
       savedBackend = cfg.backend;
       if (backend === 'llama_server') savedLlamaSettings = {
         host: payload.llama_server_host, binary: payload.llama_server_binary, models: payload.llama_models_dir,
+        mirror: payload.hf_mirror,
       };
       if (backend === 'openai_compatible') {
         els.openaiKeyInput.value = '';
@@ -2082,6 +2088,7 @@
       host: els.llamaHostInput.value.trim(),
       binary: els.llamaBinaryInput.value.trim(),
       models: els.llamaModelsDirInput.value.trim(),
+      mirror: els.hfMirrorInput.checked,
     };
   }
 
@@ -2155,7 +2162,7 @@
       const res = await fetch(API_BASE + '/api/llama/pull', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mirror: false }),
+        body: JSON.stringify({ mirror: els.hfMirrorInput.checked }),
       });
       if (!res.ok || !res.body) {
         if (res.body) await res.body.cancel().catch(() => {});
