@@ -17,8 +17,7 @@ from uuid import uuid4
 from PIL import Image
 
 from texada.runtime import CommitBarrierError, FormulaState, StaleRevisionError
-from texada.semantic.katex import shared_katex_parser
-from texada.semantic.structure import _sequence, canonical_structure
+from texada.semantic.spans import aligned_roots, codepoint_to_utf16, role_span
 from texada.types import RenderResult
 
 
@@ -80,45 +79,14 @@ def _position(parent_latex: str, path: str) -> dict[str, Any]:
     if not match:
         return missing
     try:
-        parsed = shared_katex_parser().parse(parent_latex)
-        if not parsed.ok:
-            return missing
-        canonical, _ = canonical_structure(parent_latex)
-        # Footprint indices address canonical roots. Spacing, transparent
-        # groups, paired delimiters and digit coalescing can shift raw indices;
-        # only use raw locations when every root has exactly the same mapping.
-        if len(parsed.ast) != len(canonical) or any(
-            _sequence([raw]) != [root]
-            for raw, root in zip(parsed.ast, canonical, strict=True)
-        ):
-            return missing
-        node = parsed.ast[int(match[1])]
-        role = match[2]
-        fields = {
-            "genfrac": {"numerator": "numer", "denominator": "denom"},
-            "supsub": {
-                "lower_bound": "sub",
-                "upper_bound": "sup",
-                "subscript": "sub",
-                "superscript": "sup",
-                "base": "base",
-            },
-            "sqrt": {"radicand": "body", "index": "index"},
-        }
-        key = fields.get(node.get("type"), {}).get(role)
-        if not key or not isinstance(node.get(key), dict):
-            return missing
-        loc = node[key].get("loc", {})
-        start, end = loc.get("start"), loc.get("end")
-        utf16_length = len(parent_latex.encode("utf-16-le")) // 2
-        if (
-            not isinstance(start, int)
-            or not isinstance(end, int)
-            or not 0 <= start <= end <= utf16_length
-        ):
-            return missing
+        raw, _, _ = aligned_roots(parent_latex)
+        span = role_span(parent_latex, raw[int(match[1])], match[2])
         return dict(
-            status="available", source="parent_latex", start=start, end=end, offset_units="utf16"
+            status="available",
+            source="parent_latex",
+            start=codepoint_to_utf16(parent_latex, span.start),
+            end=codepoint_to_utf16(parent_latex, span.end),
+            offset_units="utf16",
         )
     except Exception:
         return missing
