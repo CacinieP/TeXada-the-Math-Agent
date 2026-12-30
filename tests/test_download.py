@@ -342,3 +342,25 @@ def test_mirror_preference_survives_restart_and_explicit_false_overrides(tmp_pat
         for payload in ({}, {"mirror": False}, {"mirror": True}):
             assert client.post("/api/llama/pull", json=payload).status_code == 200
     assert calls == [True, False, True]
+
+
+def test_switching_only_download_source_leaves_running_service_alone(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    stop = AsyncMock()
+    monkeypatch.setattr("texada.api.LlamaServerManager.stop", stop)
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        settings = "/api/settings/backend"
+        current = client.get(settings).json()
+        draft = {key: current[key] for key in (
+            "backend", "llama_server_host", "llama_server_binary", "llama_models_dir",
+            "inference_timeout_seconds", "api_request_timeout_seconds",
+        )}
+        assert client.post(settings, json={**draft, "hf_mirror": True}).json()["hf_mirror"]
+        stop.assert_not_awaited()
+        changed = {**draft, "hf_mirror": False, "llama_models_dir": str(tmp_path / "other")}
+        assert not client.post(settings, json=changed).json()["hf_mirror"]
+        stop.assert_awaited_once()

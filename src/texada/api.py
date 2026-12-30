@@ -897,6 +897,15 @@ def create_app(config: TeXadaConfig | None = None) -> FastAPI:
             if updates.get(key) == "":
                 updates.pop(key)
         async with runtime_lock:
+            # The form also posts unchanged host/path/timeouts. A download
+            # preference alone must not stop an active inference server.
+            if "hf_mirror" in updates and all(
+                key == "hf_mirror" or value == getattr(config, key)
+                for key, value in updates.items()
+            ):
+                saved = save_config_updates({"hf_mirror": req.hf_mirror}, data_dir=config.data_dir)
+                config.hf_mirror = saved.hf_mirror
+                return _settings_response(config)
             validate_config_updates(updates, data_dir=config.data_dir)
             await stop_llama_manager()
             replace_runtime(save_config_updates(updates, data_dir=config.data_dir))
