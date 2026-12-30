@@ -257,7 +257,7 @@ Save after changing the backend or its runtime paths before using service contro
 1. Install and open TeXada from the release link above.
 2. Open **Settings → Backend**, select **`Built-in llama-server`**, and click **Save**.
    Keep the default address `http://127.0.0.1:8080`. Leave **llama-server executable** and **Model directory** blank to use the packaged runtime and `~/.texada/models`.
-   If you cannot reach huggingface.co, select **Download models via hf-mirror.com** and save. Downloads use the system or environment proxy settings. Both sources use the same pinned revision and checksum checks.
+   In builds with **Download models via hf-mirror.com**, the mirror is off by default. If the direct connection fails, select the mirror, save, then click **Download model** again. Clear the checkbox and save to restore direct downloads. Downloads use the system or environment proxy settings. Both sources use the same pinned revision and checksum checks.
 3. In **Local inference service (llama-server)**, click **Download model**. Wait until downloading finishes for both the model weights and the vision projector. They are not included in the installer.
 4. Click **Start** in the same section. Wait for the service to be ready, then return to **NL** and try `x plus y`.
 5. To try OCR, open **OCR** and paste or drop a formula image. The same 4.7 model handles text and OCR; compare the candidate with the source before copying or inserting it.
@@ -841,7 +841,7 @@ TeXada 的 release 安装包面向普通用户。你不需要安装 Python、Nod
 1. 从上方 Release 链接安装并打开 TeXada。
 2. 打开**设置 → 后端连接**，选择 **`Built-in llama-server`**，点击**保存**。
    地址保留 `http://127.0.0.1:8080`；**llama-server 路径**和**模型目录**留空，使用应用内置运行时及 `~/.texada/models`。
-   如果无法访问 huggingface.co，可勾选**使用镜像下载模型（hf-mirror.com）**并保存。下载时会读取系统或环境代理设置。两个下载源使用相同的固定版本和文件校验值。
+   提供**使用镜像下载模型（hf-mirror.com）**开关的版本默认直连。若无法访问 huggingface.co，勾选镜像并保存，再次点击**下载模型**。取消勾选并保存即可恢复直连。下载时会读取系统或环境代理设置。两个下载源使用相同的固定版本和文件校验值。
 3. 在**本地推理服务（llama-server）**中点击**下载模型**，等待模型权重和视觉投影文件全部下载完成。安装包不包含这些文件。
 4. 在同一区域点击**启动**，等待服务就绪，回到 **NL** 页签输入 `x 加上 y` 试用。
 5. 需要识图时，进入 **OCR** 页签粘贴或拖入公式图片。文本和 OCR 使用同一个 4.7 模型；复制或插入前请对照候选结果。
