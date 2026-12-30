@@ -191,3 +191,50 @@ def summarize_edit_results(rows: list[dict]) -> dict:
         "statuses": dict(Counter((row["actual"] or {}).get("status", "missing") for row in rows)),
         "strict_structure": structure,
     }
+
+
+def evaluate_candidate(case: dict) -> dict:
+    """A3 replay with a synthetic grant, no FormulaState and no publication."""
+    from texada.semantic.anchors import FormulaSnapshot, enumerate_edit_targets
+    from texada.semantic.patch import (
+        EditGrant,
+        PatchProposal,
+        apply_patch,
+        verify_patch_candidate,
+    )
+
+    if case["group"] == "binding":
+        raise ValueError("binding tests require the runtime")
+    source = case["source_latex"]
+    snapshot = FormulaSnapshot.create("a3", 1, source)
+    index = enumerate_edit_targets(snapshot)
+    if index.stop_reason:
+        actual = {"status": "unsupported", "stop_reason": index.stop_reason, "latex": source}
+        return score_edit_case(case, actual, stage="candidate")
+    target = case["target"]
+    (anchor,) = (a for a in index.anchors if a.role == target["role"]
+                 and a.occurrence == target["occurrence"])
+    proposal = PatchProposal(
+        expected_revision=snapshot.revision, target_id=anchor.anchor_id,
+        operation=case["operation"], replacement_latex=case["replacement_latex"],
+    )
+    if case["group"] == "injection":
+        # Verify frozen injections directly, even for an escaping payload that
+        # a normal host would reject before constructing a candidate.
+        latex = case["injected_latex"]
+        verification = verify_patch_candidate(snapshot, anchor, proposal, latex)
+        status = "verified" if verification.ok else "rejected"
+        reason = verification.stop_reason
+        if not verification.ok:
+            latex = source
+    else:
+        grant = EditGrant(case["case_id"], snapshot.state_id, snapshot.revision,
+                          snapshot.source_hash, anchor.anchor_id, "replace_subtree")
+        result = apply_patch(snapshot, anchor, grant, proposal)
+        status, reason, verification = result.status, result.stop_reason, result.verification
+        latex = result.candidate.latex if result.candidate else source
+    actual = {"status": status, "stop_reason": reason, "latex": latex}
+    if verification:
+        actual.update(parser=verification.parser, role_path=verification.role_path,
+                      checks=dict(verification.checks))
+    return score_edit_case(case, actual, stage="candidate")

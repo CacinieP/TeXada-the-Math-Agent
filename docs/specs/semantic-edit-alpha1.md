@@ -67,3 +67,37 @@ Run the A1 contract tests from the repository root.
 ```sh
 uv run --locked --extra dev --extra eval pytest -q tests/test_semantic_edit_cases.py
 ```
+
+## A2 and A3 replay
+
+A resolved anchor binds the state, revision, exact source digest, ordered
+role path, argument and editable spans, old fragment and subtree digest.
+Resolution reparses the complete formula. A foreign state, stale revision,
+changed source and altered address have distinct failure reasons
+`source_state_mismatch`, `stale_revision`, `source_hash_mismatch` and
+`anchor_mismatch`. The host grants one target and operation before accepting
+even an exact no-op. Invalid proposal fields yield `invalid_patch_schema`
+and scope mismatches yield `target_not_authorized`.
+
+`evaluate_candidate(case)` uses the independent verifier directly for
+injections. For ordinary inputs it uses a synthetic grant, applies the
+replacement locally and records the returned candidate. Both the fragment
+and the resulting formula must fit the 4,000-character limit. Invalid or
+escaping fragments yield `invalid_replacement`, including fragments that
+produce a compilable whole expression.
+
+The verifier compares the complete strict trees with only the same role's
+children masked, compares both outer byte sequences and checks the exact
+payload and its parsed children. When multiple checks fail, the first
+reported reason is `outside_structure_changed`, then `outside_source_changed`,
+then `payload_mismatch`. A degraded semantic diff yields `diff_degraded`.
+Verified rows include the parser identity, role path and individual checks.
+No A3 row counts as a commit.
+
+```sh
+uv run --locked --extra dev --extra eval pytest -q \
+    tests/test_semantic_spans.py tests/test_semantic_anchors.py \
+    tests/test_semantic_patch.py tests/test_patch_preservation.py \
+    tests/test_semantic_edit_cases.py tests/test_structural_match.py \
+    tests/test_pending_review.py tests/test_mutation_scope.py
+```
