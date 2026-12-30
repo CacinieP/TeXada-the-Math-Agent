@@ -66,6 +66,16 @@ def _tokens(latex: str) -> list[str]:
     return re.findall(r"\\[A-Za-z]+|\\.|[0-9]+(?:\.[0-9]+)?|\.[0-9]+|[^\s]", latex)
 
 
+def preserves_completion_prefix(prefix: str, candidate: str) -> bool:
+    """Keep the original bytes and the boundary of the last supplied token."""
+    if not prefix:
+        return True
+    if not candidate.startswith(prefix):
+        return False
+    prefix_tokens = _tokens(prefix)
+    return _tokens(candidate)[: len(prefix_tokens)] == prefix_tokens
+
+
 def _role_at(path: str) -> str:
     roles = re.findall(
         r"\.(numerator|denominator|radicand|index|base|lower_bound|upper_bound|subscript|superscript|argument|row_\d+|column_\d+)(?=[.\[]|$)",
@@ -151,7 +161,9 @@ class MutationScopeGuard:
                 or not re.fullmatch(r"root\[\d+\]\.(numerator|denominator)", self.edit_role)
             ):
                 raise ValueError("target_not_authorized")
-            return MutationGrant(TransitionKind.SEMANTIC_EDIT, edit_role=self.edit_role)
+            return MutationGrant(
+                TransitionKind.SEMANTIC_EDIT, source_prefix=self.prefix, edit_role=self.edit_role
+            )
         if self.task not in {"nl", "completion", "ocr", "repair"}:
             raise ValueError("unknown mutation task")
         if origin == "tool:repair_tex":
@@ -191,11 +203,7 @@ class MutationScopeGuard:
                 TransitionKind.PRESERVE_STRUCTURE,
             },
         )
-        prefix_tokens = _tokens(grant.source_prefix)
-        if grant.source_prefix and (
-            not after.startswith(grant.source_prefix)
-            or _tokens(after)[: len(prefix_tokens)] != prefix_tokens
-        ):
+        if not preserves_completion_prefix(grant.source_prefix, after):
             result.verdict = MutationVerdict.OUT_OF_SCOPE
             result.basis = "completion_prefix_tokens"
             result.footprint = [{"path": "source_prefix", "operation": "update", "role": "prefix"}]

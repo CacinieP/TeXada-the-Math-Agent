@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+from html import escape
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pydantic import ValidationError
 
-from texada.agent.mutation_scope import MutationScopeGuard, MutationVerdict
+from texada.agent.mutation_scope import (
+    MutationScopeGuard,
+    MutationVerdict,
+    preserves_completion_prefix,
+)
 from texada.runtime.formula import CommitBarrierError, FormulaState
 from texada.semantic.anchors import FormulaSnapshot, SemanticAnchor, resolve_anchor, source_digest
 from texada.semantic.patch import (
@@ -117,6 +122,11 @@ def issue_edit_grant(
         return grant
 
 
+def _completion_prefix(state: FormulaState) -> str:
+    guard = getattr(state, "mutation_scope_guard", None)
+    return guard.prefix if guard is not None and guard.task == "completion" else ""
+
+
 def _parent_blocker(state: FormulaState) -> str | None:
     if state.ledger.has_unverified_edit():
         return "unverified_parent_edit"
@@ -178,6 +188,8 @@ def verify_publication(
         raise CommitBarrierError("evidence_binding_mismatch")
     if reason := _parent_blocker(state):
         raise CommitBarrierError(reason)
+    if not preserves_completion_prefix(_completion_prefix(state), candidate):
+        raise CommitBarrierError("out_of_scope")
     if tuple(item.kind for item in evidence) != REQUIRED_EVIDENCE:
         raise CommitBarrierError("missing_edit_evidence")
     for item in evidence:
@@ -185,13 +197,43 @@ def verify_publication(
             raise CommitBarrierError("evidence_binding_mismatch")
         if item.ok is not True or item.output.get("degraded"):
             raise CommitBarrierError("failed_edit_evidence")
-        if item.kind == "compile_tex" and item.output.get("valid") is not True:
-            raise CommitBarrierError("invalid_compile")
-        if item.kind in {"compile_tex", "render_math"} and item.output.get("latex") != candidate:
-            raise CommitBarrierError("tool_latex_mismatch")
+        if item.kind in {"compile_tex", "render_math"}:
+            _verify_tool_output(item.kind, item.output, candidate)
     # Results must be exactly those observed by this in-process operation.
     if evidence != session.pending:
         raise CommitBarrierError("evidence_binding_mismatch")
+
+
+def _verify_tool_output(name: str, output: dict[str, Any], latex: str) -> None:
+    if output.get("latex") != latex:
+        raise CommitBarrierError("tool_latex_mismatch")
+    if name == "compile_tex" and output.get("valid") is not True:
+        raise CommitBarrierError("invalid_compile")
+    doc = output.get("semantic_document")
+    if output.get("degraded") or (
+        doc is not None
+        and (
+            not isinstance(doc, dict)
+            or doc.get("parser_backend") != f"katex-{KATEX_VERSION}-v8"
+            or doc.get("latex") != latex
+            or doc.get("diagnostics")
+        )
+    ):
+        raise CommitBarrierError("unreliable_parser")
+    if name == "render_math":
+        # The pinned renderer emits both the visual layer and a MathML source
+        # annotation. A fallback or a render borrowed from another formula fails.
+        html = output.get("katex_html")
+        annotation = f'<annotation encoding="application/x-tex">{escape(latex)}</annotation>'
+        if (
+            output.get("mode") != "katex"
+            or not isinstance(html, str)
+            or not html.startswith('<span class="katex">')
+            or '<span class="katex-html"' not in html
+            or annotation not in html
+            or "data-render-fallback=" in html.replace(annotation, "", 1)
+        ):
+            raise CommitBarrierError("render_degraded")
 
 
 async def _observe(
@@ -202,7 +244,10 @@ async def _observe(
 ) -> EditEvidence:
     """Bind before dispatch. A late result never consults the live state."""
     try:
-        obs = await tools.execute(name, {"latex": latex})
+        arguments = {"latex": latex}
+        if name == "render_math":
+            arguments["mode"] = "katex"
+        obs = await tools.execute(name, arguments)
     except TimeoutError as exc:
         raise CommitBarrierError("tool_timeout") from exc
     except Exception as exc:
@@ -212,29 +257,7 @@ async def _observe(
     if obs.name != name or obs.ok is not True:
         reason = "tool_timeout" if "timed out" in str(obs.error) else f"{name}_failed"
         raise CommitBarrierError(reason)
-    if obs.output.get("latex") != latex:
-        raise CommitBarrierError("tool_latex_mismatch")
-    if name == "compile_tex" and obs.output.get("valid") is not True:
-        raise CommitBarrierError("invalid_compile")
-    if name == "render_math":
-        # A failed V8 render still produces a normal tool response. The
-        # fallback is useful for display, but cannot certify this edit.
-        html = obs.output.get("katex_html")
-        if obs.output.get("mode") == "katex" and (not isinstance(html, str) or not html.strip()):
-            raise CommitBarrierError("render_degraded")
-        if isinstance(html, str) and "data-render-fallback=" in html:
-            raise CommitBarrierError("render_degraded")
-    doc = obs.output.get("semantic_document")
-    if obs.output.get("degraded") or (
-        doc is not None
-        and (
-            not isinstance(doc, dict)
-            or doc.get("parser_backend") != f"katex-{KATEX_VERSION}-v8"
-            or doc.get("latex") != latex
-            or doc.get("diagnostics")
-        )
-    ):
-        raise CommitBarrierError("unreliable_parser")
+    _verify_tool_output(name, obs.output, latex)
     return EditEvidence(name, binding, True, deepcopy(obs.output))
 
 
@@ -295,6 +318,7 @@ async def execute_edit(
             return result("unsupported" if reason.endswith("_unsupported") else "rejected", reason)
         session.proposal = proposal
         anchor = session.anchor
+        prefix = _completion_prefix(state)
     mark("authorization")
     patch = apply_patch(snapshot, anchor, grant, proposal)
     mark("patch")
@@ -342,7 +366,9 @@ async def execute_edit(
                 },
             )
         )
-    scope = MutationScopeGuard(task="semantic_edit", edit_role=anchor.role_path).assess(
+    scope = MutationScopeGuard(
+        task="semantic_edit", edit_role=anchor.role_path, prefix=prefix
+    ).assess(
         snapshot.latex,
         latex,
         origin="semantic_edit",

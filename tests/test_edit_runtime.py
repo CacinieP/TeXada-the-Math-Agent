@@ -7,6 +7,7 @@ import pytest
 from edit_support import SOURCE, request_edit
 
 from texada.agent.mutation_scope import MutationScopeGuard
+from texada.agent.runtime import TeXadaAgentRuntime
 from texada.config import TeXadaConfig
 from texada.runtime import CommitBarrierError, FormulaState, execute_edit
 from texada.runtime.edit import REQUIRED_EVIDENCE
@@ -39,6 +40,36 @@ async def test_real_tools_commit_only_one_authorized_role_and_replay(tmp_path):
     failed = await execute_edit(state, grant=grant, proposal=conflict, tools=tools)
     assert failed.stop_reason == "edit_id_conflict" and not failed.committed
     assert state.to_dict() == old and tools.execute.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("prefix", "source", "forbidden"),
+    [
+        (r"\frac{x}{", r"\frac{x}{y}", "u"),
+        (r"\frac{1", r"\frac{1}{y}", "12"),
+        (r"\frac{1", r"\frac{1}{y}", "1.2"),
+        (r"\frac{\sin", r"\frac{\sin x}{y}", r"\sinh x"),
+    ],
+)
+async def test_completion_preserves_original_prefix_and_allows_suffix_edits(
+    tmp_path, prefix, source, forbidden
+):
+    runtime = TeXadaAgentRuntime(TeXadaConfig(data_dir=tmp_path))
+    parent = await runtime.run_candidate("completion", prefix, source, initial_tokens_used=0)
+    assert parent.committed and parent.stop_reason == "deterministic_candidate"
+    state = parent._formula_state
+    before = state.to_dict()
+    runtime.tools.execute = AsyncMock(wraps=runtime.tools.execute)
+    grant, proposal = request_edit(state, index=0, replacement=forbidden)
+    denied = await execute_edit(state, grant=grant, proposal=proposal, tools=runtime.tools)
+    assert denied.stop_reason == "out_of_scope" and not denied.committed
+    assert state.to_dict() == before
+    runtime.tools.execute.assert_not_awaited()
+
+    grant, proposal = request_edit(state, index=1, replacement="x<y")
+    allowed = await execute_edit(state, grant=grant, proposal=proposal, tools=runtime.tools)
+    assert allowed.committed and allowed.latex == source.removesuffix("{y}") + "{x<y}"
+    assert len(state.ledger.commits) == 2
 
 
 async def test_exact_noop_still_requires_a_runtime_grant():

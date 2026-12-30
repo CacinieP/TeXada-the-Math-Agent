@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from edit_support import SOURCE, LocalTools, request_edit
 
+from texada.agent.mutation_scope import MutationScopeGuard
 from texada.runtime import FormulaState, execute_edit
 from texada.tools import ToolObservation
 
@@ -64,6 +65,22 @@ async def test_interleaved_publication(stage, action):
         )
     assert state.to_dict() == before
     assert len(state.ledger.commits) <= 1
+
+
+@pytest.mark.parametrize("stage", ["compile_tex", "render_math"])
+async def test_recheck_current_completion_prefix_before_publication(stage):
+    state = FormulaState(r"\frac{1}{y}")
+    state.mutation_scope_guard = MutationScopeGuard(task="completion", prefix=r"\frac{")
+    grant, proposal = request_edit(state, index=0, replacement="12")
+    tools = DelayedTools(stage)
+    before = state.to_dict()
+    task = asyncio.create_task(execute_edit(state, grant=grant, proposal=proposal, tools=tools))
+    await asyncio.wait_for(tools.started.wait(), timeout=5)
+    state.mutation_scope_guard = MutationScopeGuard(task="completion", prefix=r"\frac{1")
+    tools.resume.set()
+    late = await task
+    assert late.stop_reason == "out_of_scope" and not late.committed
+    assert state.to_dict() == before
 
 
 @pytest.mark.parametrize("tool", ["compile_tex", "render_math"])

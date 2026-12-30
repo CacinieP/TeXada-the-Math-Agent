@@ -7,6 +7,7 @@ from edit_support import SOURCE, LocalTools, request_edit
 
 from texada.runtime import CommitBarrierError, FormulaState, execute_edit
 from texada.runtime.edit import REQUIRED_EVIDENCE
+from texada.semantic.katex import shared_katex_parser
 from texada.store.pending_review import (
     PendingReviewStore,
     ReviewBinding,
@@ -63,6 +64,57 @@ async def test_each_proof_is_required_and_bound(monkeypatch, kind, fault):
         "degraded": "failed_edit_evidence",
     }.get(fault, "evidence_binding_mismatch")
     assert state.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["echo", "missing_mode", "wrong_mode", "missing_html", "empty", "invalid", "fallback", "other"],
+)
+async def test_render_requires_katex_output_for_this_formula(fault):
+    class FaultyRenderer(LocalTools):
+        async def execute(self, name, arguments):
+            obs = await super().execute(name, arguments)
+            if name == "render_math":
+                if fault == "echo":
+                    obs.output = {"latex": arguments["latex"]}
+                elif fault == "missing_mode":
+                    del obs.output["mode"]
+                elif fault == "wrong_mode":
+                    obs.output["mode"] = "latex"
+                elif fault == "missing_html":
+                    del obs.output["katex_html"]
+                elif fault == "empty":
+                    obs.output["katex_html"] = " \n "
+                elif fault == "invalid":
+                    obs.output["katex_html"] = "<span>placeholder</span>"
+                elif fault == "fallback":
+                    obs.output["katex_html"] += "<span data-render-fallback='true'>x</span>"
+                elif fault == "other":
+                    obs.output["katex_html"] = shared_katex_parser().render(SOURCE).html
+            return obs
+
+    state = FormulaState(SOURCE)
+    grant, proposal = request_edit(state)
+    before = state.to_dict()
+    result = await execute_edit(state, grant=grant, proposal=proposal, tools=FaultyRenderer())
+    assert result.stop_reason == "render_degraded" and not result.committed
+    assert state.to_dict() == before
+
+
+async def test_publication_rejects_stripped_render_artifact(monkeypatch):
+    state = FormulaState(SOURCE)
+    grant, proposal = request_edit(state)
+    before = state.to_dict()
+    publish = state.publish_verified_edit
+
+    def strip_html(*, evidence, **kwargs):
+        render = next(item for item in evidence if item.kind == "render_math")
+        del render.output["katex_html"]
+        return publish(evidence=evidence, **kwargs)
+
+    monkeypatch.setattr(state, "publish_verified_edit", strip_html)
+    result = await execute_edit(state, grant=grant, proposal=proposal, tools=LocalTools())
+    assert result.stop_reason == "render_degraded" and state.to_dict() == before
 
 
 async def test_cannot_resubmit_captured_checks_outside_the_verified_attempt(monkeypatch):
