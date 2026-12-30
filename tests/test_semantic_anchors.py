@@ -5,9 +5,15 @@ from dataclasses import FrozenInstanceError, replace
 import pytest
 from semantic_edit_lib import BINDINGS, CASES, load_edit_cases
 
-from texada.semantic.anchors import FormulaSnapshot, enumerate_edit_targets, resolve_anchor
+from texada.semantic.anchors import (
+    AnchorIndex,
+    FormulaSnapshot,
+    enumerate_edit_targets,
+    resolve_anchor,
+)
 from texada.semantic.katex import shared_katex_parser
-from texada.semantic.spans import SourceSpan
+from texada.semantic.spans import SourceSpan, aligned_roots
+from texada.semantic.structure import UnsupportedStructure
 
 SNAPSHOT = FormulaSnapshot.create("a", 1, r"\frac{x+1}{y}")
 
@@ -18,21 +24,51 @@ SNAPSHOT = FormulaSnapshot.create("a", 1, r"\frac{x+1}{y}")
 def test_frozen_intervals_and_reasons(case):
     snapshot = FormulaSnapshot.create("a", 1, case["source_latex"])
     index = enumerate_edit_targets(snapshot)
-    if case["group"] == "unsupported":
-        assert index.stop_reason == case["expected"]["stop_reason"]
-        assert not index.anchors
+    result = index.select(**case["target"])
+    expected = case["expected"]
+    if case["group"] == "boundary":
+        assert result.anchor is None
+        assert result.stop_reason == expected["reason"]
+        if expected["status"] == "unsupported":
+            assert index.stop_reason == expected["reason"] and not index.anchors
+        else:
+            assert index.stop_reason is None and index.anchors
         return
-    expected = case["target"]
-    (target,) = (
-        a
-        for a in index.anchors
-        if a.occurrence == expected["occurrence"] and a.role == expected["role"]
-    )
-    start, end = expected["editable_span"]
+    assert result.stop_reason is None and result.anchor is not None
+    target = result.anchor
+    start, end = expected["span"]
     assert target.editable_span == SourceSpan(start, end)
     assert target.argument_span == SourceSpan(start - 1, end + 1)
-    assert target.expected_source == expected["expected_source"]
+    assert target.expected_source == snapshot.latex[start:end]
     assert resolve_anchor(snapshot, target).anchor == target
+
+
+@pytest.mark.parametrize(
+    "occurrence,role",
+    [(True, "numerator"), (1.0, "numerator"), (0, "numerator"), (1, "other")],
+)
+def test_selection_rejects_invalid_addresses(occurrence, role):
+    result = enumerate_edit_targets(SNAPSHOT).select(occurrence=occurrence, role=role)
+    assert result.anchor is None and result.stop_reason == "target_resolution_failed"
+
+
+def test_selection_requires_uniqueness_and_propagates_index_errors():
+    anchor = enumerate_edit_targets(SNAPSHOT).anchors[0]
+    duplicate = AnchorIndex((anchor, anchor))
+    failed = AnchorIndex((anchor,), stop_reason="unreliable_parser")
+    for index, reason in [(duplicate, "target_resolution_failed"), (failed, "unreliable_parser")]:
+        result = index.select(occurrence=1, role="numerator")
+        assert result.anchor is None and result.stop_reason == reason
+
+
+def test_parenthesized_context_keeps_canonical_indexes_and_hides_its_fractions():
+    source = r"(a-(b+\frac{c}{d}))+\frac{x}{y}+(a-b)"
+    numer, denom = enumerate_edit_targets(FormulaSnapshot.create("a", 1, source)).anchors
+    assert numer.role_path == "root[2].numerator"
+    assert numer.occurrence == denom.occurrence == 1
+    assert (numer.expected_source, denom.expected_source) == ("x", "y")
+    with pytest.raises(UnsupportedStructure, match="ambiguous_structure_mapping"):
+        aligned_roots(source)
 
 
 def test_repeated_fragments_have_distinct_addresses_and_same_tree_hash():
@@ -62,8 +98,12 @@ def test_offsets_preserve_argument_whitespace_and_nested_source():
         (r"\frac{x}{y}^2", "unsupported_argument_form"),
         (r"\genfrac{}{}{}{}{x}{y}", "unsupported_argument_form"),
         (r"\sqrt{\frac{x}{y}}", "unsupported_argument_form"),
-        (r"\frac{x}{y}+\binom{x}{y}", "unsupported_argument_form"),
+        (r"\frac{x}{y}+\binom{x}{y}", "unsupported_target"),
         (r"\frac{x}{y}+{a+b}", "ambiguous_structure_mapping"),
+        (r"(a-b]+\frac{x}{y}", "ambiguous_structure_mapping"),
+        (r"(a-b)^2+\frac{x}{y}", "ambiguous_structure_mapping"),
+        (r"(a-b)+\,\frac{x}{y}", "ambiguous_structure_mapping"),
+        (r"(a-b)+{x+y}+\frac{x}{y}", "ambiguous_structure_mapping"),
         (r"\frac{x}{y}+\unknown", "unreliable_parser"),
         ("{" * 101 + r"\frac{x}{y}" + "}" * 101, "unreliable_parser"),
     ],

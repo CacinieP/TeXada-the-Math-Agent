@@ -31,7 +31,7 @@ def setup_patch(source=r"\frac{x}{y}", replacement="z", index=0):
 
 @pytest.mark.parametrize(
     "case",
-    [case for case in load_edit_cases(CASES) if case["group"] == "injection"],
+    [case for case in load_edit_cases(CASES) if case["group"] == "injected"],
     ids=lambda c: c["case_id"],
 )
 def test_verifier_checks_authored_injections_even_without_splicing(case):
@@ -40,7 +40,33 @@ def test_verifier_checks_authored_injections_even_without_splicing(case):
     snap, anchor, _, proposal = setup_patch(case["source_latex"], case["replacement_latex"], index)
     result = verify_patch_candidate(snap, anchor, proposal, case["injected_latex"])
     assert not result.ok
-    assert result.stop_reason == case["expected"]["stop_reason"]
+    assert result.stop_reason == case["expected"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "candidate,reason",
+    [
+        (r"\frac{x}{z} + a", "target_not_authorized"),
+        (r"\frac{x}{b} + a", "outside_structure_changed"),
+        (r"\frac{x}{z}+a", "outside_structure_changed"),
+        (r"\frac{z}{z} + a", "outside_structure_changed"),
+        (r"\frac{x}{y} + z", "outside_structure_changed"),
+        (r"\frac{x}{ y} + a", "outside_source_changed"),
+        (r"\frac{x}{y} + a", "payload_mismatch"),
+    ],
+)
+def test_wrong_target_requires_exact_payload_and_no_other_change(monkeypatch, candidate, reason):
+    monkeypatch.setattr("texada.semantic.patch._splice", lambda *_: candidate)
+    result = apply_patch(*setup_patch(r"\frac{x}{y} + a"))
+    assert result.status == "rejected" and result.stop_reason == reason
+    assert result.candidate is None
+
+
+def test_correct_edit_with_parentheses_before_and_after_the_target():
+    result = apply_patch(*setup_patch(r"(a-(b+c))+\frac{x}{y}+a-(b-c)"))
+    assert result.status == "verified"
+    assert result.candidate.latex == r"(a-(b+c))+\frac{z}{y}+a-(b-c)"
+    assert result.verification.role_path == "root[2].numerator"
 
 
 @pytest.mark.parametrize(

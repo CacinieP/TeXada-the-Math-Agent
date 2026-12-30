@@ -51,6 +51,37 @@ def aligned_roots(source: str) -> tuple[list[dict], list[dict], str]:
     return raw, roots, parser
 
 
+def aligned_edit_roots(source: str) -> tuple[dict[int, dict], list[dict]]:
+    """Map only direct nodes to canonical indexes, skipping grouped context.
+
+    Ordinary parentheses form one canonical root from multiple raw tokens.
+    Check that entire group as a unit, but never expose its members as targets.
+    Review highlights still require the stricter one-to-one aligned_roots.
+    """
+    raw, roots, _ = parse_structure(source)
+    direct = {}
+    start = index = depth = 0
+    for end, node in enumerate(raw, 1):
+        if node["type"] == "atom" and node.get("family") in ("open", "close"):
+            if node["family"] == "open" and node["text"] == "(":
+                depth += 1
+            elif node["family"] == "close" and node["text"] == ")" and depth:
+                depth -= 1
+            else:
+                raise UnsupportedStructure("ambiguous_structure_mapping")
+        if depth:
+            continue
+        if index >= len(roots) or _sequence(raw[start:end]) != [roots[index]]:
+            raise UnsupportedStructure("ambiguous_structure_mapping")
+        if end == start + 1:
+            direct[index] = node
+        start = end
+        index += 1
+    if depth or index != len(roots):
+        raise UnsupportedStructure("ambiguous_structure_mapping")
+    return direct, roots
+
+
 _ROLE_FIELDS = {
     "genfrac": {"numerator": "numer", "denominator": "denom"},
     "supsub": {

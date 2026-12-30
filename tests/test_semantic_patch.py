@@ -1,4 +1,5 @@
 """A3 checks candidate generation and verification without a live ledger."""
+
 import pytest
 from semantic_edit_lib import (
     BINDINGS,
@@ -21,16 +22,19 @@ def test_all_nonbinding_fixtures_and_injected_candidates():
     assert summary["passed"] == 48, [row for row in rows if not row["passed"]]
     assert summary["pairs"]["passed"] == 8
     assert summary["statuses"] == {
-        "verified": 16, "rejected": 16, "unchanged": 8, "unsupported": 8,
+        "verified": 16,
+        "rejected": 18,
+        "unchanged": 8,
+        "unsupported": 6,
     }
     for row in rows:
         actual = row["actual"]
         assert "committed" not in actual
-        if row["group"] == "edit":
+        if row["group"] == "positive":
             assert actual["parser"] == "katex-0.18.2-raw-ast"
             assert actual["role_path"].startswith("root[")
             assert all(actual["checks"].values())
-        if row["group"] == "injection":
+        if row["group"] == "injected":
             assert actual["status"] == "rejected"
 
 

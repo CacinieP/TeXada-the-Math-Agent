@@ -122,9 +122,18 @@ async def test_replay_results_cover_the_manifest_and_recompute(tmp_path):
     assert summary["passed"] == summary["total"] == 80
     assert summary["pairs"]["passed"] == 8
     assert {k: v["committed"] for k, v in summary["bindings"].items()} == {
-        "correct": 8, "adjacent": 0, "stale": 0, "other_candidate": 0,
+        "correct": 8, "neighbor": 0, "stale": 0, "other_candidate": 0,
     }
     assert summary["model_calls"] == 0
+    assert summary["stage"] == "runtime"
+    assert summary["injection_paths"] == {"splice": 15, "pre_splice": 1}
+    for row, case in zip(rows, manifest, strict=True):
+        if row["group"] == "binding":
+            assert row["actual"]["parent_revision"] == case["parent_revision"]
+            assert row["actual"]["candidate_latex"] == case["reference_latex"]
+        if row["case_id"] in {"boundary-04", "boundary-05"}:
+            assert row["actual"]["checks"] == []
+            assert row["reason"] == "target_resolution_failed"
     assert summary["timings_ms"] == timing_summary(rows)
     assert summary == json.loads((tmp_path / "summary.json").read_text())
     for key, value in summarize_edit_results(rows).items():

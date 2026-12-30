@@ -22,6 +22,7 @@ This directory keeps technical and maintenance documentation. Community health f
 | [ADR-013 Golden Set Evidence](adr/013-golden-set-evidence.md) | Cross-cutting evidence track: golden set, repair dataset, recorded vs real modes, CI boundary. |
 | [ADR-014 Tool Runtime Contract](adr/014-tool-runtime-contract.md) | v0.4.1 tool-contract work merged into the v0.5 design phase; capability probe, schema validation, affordance policy. |
 | [ADR-015 Semantic Patch Apply Model](adr/015-semantic-patch-apply-model.md) | Hybrid patch model: planner produces patches, deterministic applier applies, Scope Guard bounds, commit barrier decides. |
+| [Semantic edit evaluation / 分式语义编辑评测契约](specs/semantic-edit-alpha1.md) | v0.5.0-alpha.1 A1–A4 corpus, scoring, candidate checks and runtime replay. |
 | [ADR-016 Local Model Runtime](adr/016-local-model-runtime-llama-server.md) | Built-in llama-server sidecar as default runtime with Ollama and cloud as compatibility backends. |
 | [ADR-018 Parameterized Matrix Candidates](adr/018-parameterized-matrix-candidates.md) | Shared matrix generation, bounded natural-language routing, revision-bound checks, official v0.4.3 baseline evidence, and the implementation included in v0.4.4 release source. |
 | [ADR-019 Bounded Sum Transcription](adr/019-bounded-sum-transcription.md) | Finite sum/domain/region-integral recognition, implicit missing bounds and measures, clarification, and revision-bound source checks. |
@@ -38,7 +39,6 @@ This directory keeps technical and maintenance documentation. Community health f
 
 | Document | Purpose |
 |----------|---------|
-| [Semantic edit alpha.1](specs/semantic-edit-alpha1.md) / [分式语义编辑](specs/semantic-edit-alpha1.md) | Offline fraction edits, exact source preservation, binding checks and scoring rules. |
 | [Golden set evidence I design](specs/2026-09-19-golden-set-evidence-i-design.md) / [证据闭环 I 设计](specs/2026-09-19-golden-set-evidence-i-design.md) | Iteration 1 design: golden set automation, repair dataset, recorded and real execution modes, acceptance gates. |
 | [Golden set evidence I implementation plan](specs/2026-09-19-golden-set-evidence-i-plan.md) | Task-by-task implementation plan for the Iteration 1 golden set, including CI wiring and baseline reporting. |
 | [Llama-server runtime design](specs/2026-09-19-llama-server-runtime-design.md) | Iteration 1.5 design: built-in llama-server sidecar, three-backend selection, in-app lifecycle and model pull. |

@@ -6,7 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from texada.semantic.spans import SourceSpan, aligned_roots, role_span
+from texada.semantic.spans import SourceSpan, aligned_edit_roots, role_span
 from texada.semantic.structure import UnsupportedStructure, canonical_structure
 
 
@@ -50,6 +50,21 @@ class AnchorIndex:
     anchors: tuple[SemanticAnchor, ...] = ()
     stop_reason: str | None = None
 
+    def select(self, *, occurrence: int, role: str) -> ResolvedTarget:
+        """Select a unique top-level argument without falling back to another role."""
+        if self.stop_reason:
+            return ResolvedTarget(stop_reason=self.stop_reason)
+        if (
+            type(occurrence) is not int
+            or occurrence < 1
+            or role not in ("numerator", "denominator")
+        ):
+            return ResolvedTarget(stop_reason="target_resolution_failed")
+        matches = [a for a in self.anchors if a.occurrence == occurrence and a.role == role]
+        if len(matches) != 1:
+            return ResolvedTarget(stop_reason="target_resolution_failed")
+        return ResolvedTarget(matches[0])
+
 
 @dataclass(frozen=True)
 class ResolvedTarget:
@@ -71,7 +86,10 @@ def _fraction_spans(
         raw["hasBarLine"] is not True
         or raw.get("leftDelim") is not None
         or raw.get("rightDelim") is not None
-        or raw.get("continued")
+    ):
+        raise ValueError("unsupported_target")
+    if (
+        raw.get("continued")
         or raw.get("barSize") is not None
         or any(raw[k]["type"] != "ordgroup" for k in ("numer", "denom"))
     ):
@@ -94,7 +112,7 @@ def _fraction_spans(
 
 def _enumerate(snapshot: FormulaSnapshot) -> tuple[SemanticAnchor, ...]:
     source = snapshot.latex
-    raw, roots, _ = aligned_roots(source)
+    raw, roots = aligned_edit_roots(source)
     anchors = []
     occurrence = previous_end = 0
     for index, root in enumerate(roots):
@@ -140,7 +158,11 @@ def enumerate_edit_targets(snapshot: FormulaSnapshot) -> AnchorIndex:
     try:
         anchors = _enumerate(snapshot)
     except UnsupportedStructure as exc:
-        reason = str(exc) if str(exc) == "ambiguous_structure_mapping" else "unreliable_parser"
+        reason = str(exc)
+        if reason.startswith("unsupported_katex_type:"):
+            reason = "structure_unsupported"
+        elif reason != "ambiguous_structure_mapping":
+            reason = "unreliable_parser"
         return AnchorIndex(stop_reason=reason)
     except ValueError as exc:
         return AnchorIndex(stop_reason=str(exc))

@@ -12,12 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from texada.semantic.anchors import (
     FormulaSnapshot,
     SemanticAnchor,
+    enumerate_edit_targets,
     resolve_anchor,
     source_digest,
 )
 from texada.semantic.diff import SemanticDiffer
 from texada.semantic.model import SemanticDepthError
-from texada.semantic.spans import SourceSpan, aligned_roots, role_span
+from texada.semantic.spans import SourceSpan, aligned_edit_roots, role_span
 from texada.semantic.structure import (
     KATEX_VERSION,
     UnsupportedStructure,
@@ -117,6 +118,23 @@ def _replacement_tree(
         return None
 
 
+def _replaced_another_target(
+    snapshot: FormulaSnapshot,
+    anchor: SemanticAnchor,
+    replacement: str,
+    candidate: str,
+) -> bool:
+    """Recognize an exact replacement elsewhere, independently of the applier."""
+    source = snapshot.latex
+    for other in enumerate_edit_targets(snapshot).anchors:
+        if other == anchor or other.expected_source == replacement:
+            continue
+        span = other.editable_span
+        if candidate == source[: span.start] + replacement + source[span.end :]:
+            return True
+    return False
+
+
 def verify_patch_candidate(
     snapshot: FormulaSnapshot,
     anchor: SemanticAnchor,
@@ -163,7 +181,7 @@ def verify_patch_candidate(
     try:
         before, parser = canonical_structure(snapshot.latex)
         _, outside = split_fraction_role(before, index, role)
-        raw, after, _ = aligned_roots(candidate_latex)
+        raw, after = aligned_edit_roots(candidate_latex)
         actual, new_outside = split_fraction_role(after, index, role)
         checks["structure_preservation"] = outside == new_outside
         # Compare at the *reparsed* role boundaries. A duplicated fraction
@@ -184,6 +202,12 @@ def verify_patch_candidate(
         return verdict("span_unavailable")
 
     # Stable diagnostic priority when e.g. changing a sibling also changes bytes.
+    if (
+        not checks["source_preservation"]
+        and not checks["edit_payload"]
+        and _replaced_another_target(snapshot, anchor, replacement, candidate_latex)
+    ):
+        return verdict("target_not_authorized")
     if not checks["structure_preservation"]:
         return verdict("outside_structure_changed")
     if not checks["source_preservation"]:
@@ -234,6 +258,8 @@ def apply_patch(
     if reason := _target_error(snapshot, anchor, proposal):
         if reason in {
             "unsupported_argument_form",
+            "unsupported_target",
+            "structure_unsupported",
             "unreliable_parser",
             "span_unavailable",
             "ambiguous_structure_mapping",

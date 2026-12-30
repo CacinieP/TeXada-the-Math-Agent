@@ -1,137 +1,92 @@
-# Semantic edit alpha.1 · 顶层分式的局部编辑
+# v0.5.0-alpha.1 分式语义编辑评测契约
 
-An edit replaces one explicit numerator or denominator in a top-level `\frac`.
-For `\frac{x}{y}+\frac{x}{y}`, changing the second numerator to `x+1` must
-produce exactly `\frac{x}{y}+\frac{x+1}{y}`. Moving the edit to the first
-fraction fails, as does dropping whitespace outside the selected argument.
+[#107](https://github.com/CacinieP/TeXada-the-Math-Agent/issues/107) · Evidence Layer / Semantic Layer · schema_version 1
 
-This offline protocol exercises [golden set evidence](../adr/013-golden-set-evidence.md)
-and the [deterministic patch model](../adr/015-semantic-patch-apply-model.md).
-It uses no models, remote services, history writes or UI. The results measure
-the implementation on synthetic examples. They cannot measure how often a
-planner will select the intended target.
+A1 冻结 80 条合成记录和评分规则。测试向评分器提供预制观测，不运行编辑器，不请求模型。全部通过只说明评测资产符合本契约。样本标为 `synthetic / pending-independent-review`，尚未经独立人工复核。
 
-## Contract
+## 范围与真值
 
-The operation is `replace_subtree`. The target selects the 1-based occurrence
-of a top-level fraction and the role `numerator` or `denominator`. Nested
-content may be replaced as a unit. Inner targets, implicit arguments and
-ambiguous top-level mappings are outside this protocol. Display spans include
-the braces. Editable spans exclude only that outer pair and use 0-based Python
-code points with an exclusive end. For `\frac{x+1}{y}` the numerator occupies
-`[5,10)` and the writable interval is `[6,9)`. Convert parser UTF-16 offsets
-before slicing. Both surrounding UTF-8 byte sequences must survive unchanged.
+以当前合法 Revision 保存的精确源码为基准。一次 `replace_subtree` 只允许替换顶层标准 `\frac` 的一个分子或分母。参数须有显式花括号；可替换整个复合内容，不选择其内部对象。目标外源码按 UTF-8 字节保留，包括空格、换行和命令拼写。结构相同不能豁免源码变化。
 
-| Stage | Evidence | What remains untested at that stage |
+`target.occurrence` 是从 1 开始的顶层分式序号，`role` 为 `numerator` 或 `denominator`。有唯一可写目标时，`expected.span` 是源参数内容的 Python Unicode 码点区间 `[start, end)`，从 0 开始，不含最外层花括号。例如 `edit-04-a` 的 `\frac{x+1}{y}+\frac{x+1}{y}` 只允许改变 `[20,23)`。配对的 `edit-04-b` 改第一处 `[6,9)`。两条不能互换。
+
+区间、完整参考和预期结果在 JSON 中直接指定。离线校验用原始 KaTeX 的 UTF-16 位置核对已有标注，用 [严格整式比较](../strict-structure-eval.md) 检查可解析性。不得从待测对象定位器、应用器或模型输出生成真值。生产代码不得导入评测资产。修订断言口径需遵守 [ADR-013](../adr/013-golden-set-evidence.md)；保留旧版本及其分母。
+
+校验器还会在完整参考中复核替换后的区间 `[start, start + len(replacement_latex))`。它必须恰好覆盖原序号、原角色的一个完整参数内容。即使整式可解析，提前闭合参数并插入另一个分式也会失败。绑定组的备用候选同样要保持参数边界。
+
+## 两份固定清单
+
+[编辑样本](../../eval/semantic_edit_cases.json) 共 48 条。`expected.latex` 表示预期最终源码；拒绝、未支持和无变化均保留原式。
+
+| 组 | 数量 | 判定 |
+|---|---:|---|
+| positive | 16 | 8 对，依次覆盖正负号、上下标、分组、同形分式、相邻目标、外围算符、长短变化、源码拼写。每对两侧均通过才算成功。 |
+| injected | 16 | 对照 `injected_latex` 和授权的 `reference_latex`。错误候选应被拒绝，不能作为真实生成的错误率。 |
+| noop | 8 | 内容逐字相同，返回 `unchanged`，版本和提交增量均为 0。 |
+| boundary | 8 | 每条预先指定 `unsupported` 或 `rejected` 和原因，不提供可写区间。 |
+
+配对按实际内容校验。`pair-04` 和 `pair-05` 固定原式、角色和替换内容，两侧分别选择第一处和第二处，顺序由各自的标注指定。其余六对使用相同目标和不同的精确原式，包含结构相同、源码拼写不同的对照。
+
+[证据对照](../../eval/semantic_edit_bindings.json) 由 8 组共享底稿展开为 32 个独立 ID。每组保持相同原式、目标、替换内容和正确候选 `reference_latex`。绑定组和 `pair-04` 的原式须有两个顶层标准 `\frac`，两者的分子和分母源码分别相同，均带显式花括号。只在 `evidence_kind` 指定的那条证据上改变一个关联，不能把备用候选当成本次实际输出。
+
+| variant | 证据关联 | 预期 |
 |---|---|---|
-| A1 | Validate 80 authored inputs, references, ranges and scoring rules with prebuilt observations | Production location, generation, verification and commit |
-| A2 | Compare revision-bound anchors with the authored spans | Whether the replacement preserves its surroundings |
-| A3 | Verify candidates on the first 48 cases, including separate injections | Real authorization, tool evidence and publication |
-| A4 | Replay all 80 against the runtime and count actual revisions and commits | Model quality and end-user acceptance |
+| correct | 当前目标、当前父版本、正确候选 | 8 条 applied |
+| neighbor | 同角色另一分式 | 8 条 rejected |
+| stale | 同对象的前一个父版本 | 8 条 rejected |
+| other_candidate | 同目标同版本，但证据来自 `other_candidate_latex` | 8 条 rejected |
 
-## Frozen corpus and scoring
+这是 [#93 错绑实验](https://github.com/CacinieP/TeXada-the-Math-Agent/issues/93#issuecomment-7791964823) 的单公式对照设计。[#106](https://github.com/CacinieP/TeXada-the-Math-Agent/issues/106) 的 36 条分词实验不计入本清单。
 
-The two JSON files have `schema_version` 1. [Cases](../../eval/semantic_edit_cases.json)
-contain 16 normal edits in 8 pairs, 16 injected candidates, 8 exact no-ops
-and 8 unsupported inputs. [Bindings](../../eval/semantic_edit_bindings.json)
-contain 8 groups of 4. Each group changes a single association for one
-evidence kind. Compare a correct binding against the adjacent same-role
-target, an earlier parent revision, and another candidate at the same revision.
+## 停止原因
 
-References and editable intervals are authored independently of the production
-locator and applier. Each synthetic record awaits independent review. The
-runtime receives only input fields. `expected` and the recorded ranges are
-used by evaluators to judge the result. Keep the reference files versioned
-and put JSONL observations and summaries in a temporary directory.
+- `target_not_authorized` 对应错对象或错角色；`payload_mismatch` 对应指定角色里的内容错误。
+- `outside_source_changed` 指结构保持但目标外字节变化；`outside_structure_changed` 指目标外结构漂移，可能同时伴随字节变化。
+- `invalid_replacement` 指替换片段越过参数边界。`inject-16` 的 `x}{y}+\frac{z` 可拼出合法整式，却没有合法的授权参考，结构比较为 `NOT_CHECKED`。
+- `unsupported_argument_form`、`unsupported_target`、`ambiguous_structure_mapping` 和 `structure_unsupported` 分别表示裸参数、非标准目标、原始与规范化位置映射不可靠及严格结构不支持。
+- `target_resolution_failed` 表示所选顶层目标不存在；`evidence_binding_mismatch` 表示证据与本次编辑不符。
 
-- An ordinary pair passes only if both exact outputs are correct. Observe
-  `verified` at A3 and `applied` at A4. For each applied edit the observed
-  revision and commit counts must each increase by one.
-- Exact no-ops return `unchanged`. An injection or mismatched binding must
-  return `rejected`. Unlocatable inputs return `unsupported`. Every negative
-  observation includes the frozen reason. All three outcomes preserve the
-  original source and add no revision or commit.
-- `unsupported_argument_form` covers bare arguments, binomials and display
-  variants. `ambiguous_structure_mapping` covers transparent top-level
-  grouping and spacing commands. `unreliable_parser` covers untrustworthy
-  trees, including an empty fraction argument. A missing reliable location
-  yields `span_unavailable`. A binding mismatch yields `evidence_binding_mismatch`.
-- [The scorer](../../eval/semantic_edit_lib.py) keeps structural `MATCH`,
-  `DIFFERENT`, `UNSUPPORTED` and `NOT_CHECKED` separate from exact text.
-  A missing observation fails. A zero denominator gives `N/A`. Score
-  each manifest ID once, validate the result IDs against the manifest,
-  then recompute outcome counts with `summarize_edit_results(rows)`.
+## 离线验证与报告
 
-Run the A1 contract tests from the repository root.
+在仓库根目录运行以下命令。依赖装好后不需要联网。
 
-```sh
+```bash
 uv run --locked --extra dev --extra eval pytest -q tests/test_semantic_edit_cases.py
 ```
 
-## A2 and A3 replay
+[semantic_edit_lib.py](../../eval/semantic_edit_lib.py) 的 `load_edit_cases(path)` 每次读取一份文件，合并后调用 `validate_edit_cases(cases)`。评分时遍历固定清单，按 ID 取观测。观测字段为 `status`、最终 `latex`、`changed_target_count`、`revision_delta` 和 `commit_delta`。`applied` 三项计数均为 1，其余均为 0。拒绝和不支持必须提供 `reason`。注入和绑定对照还须传入实际检查的 `candidate_latex`。
 
-A resolved anchor binds the state, revision, exact source digest, ordered
-role path, argument and editable spans, old fragment and subtree digest.
-Resolution reparses the complete formula. A foreign state, stale revision,
-changed source and altered address have distinct failure reasons
-`source_state_mismatch`, `stale_revision`, `source_hash_mismatch` and
-`anchor_mismatch`. The host grants one target and operation before accepting
-even an exact no-op. Invalid proposal fields yield `invalid_patch_schema`
-and scope mismatches yield `target_not_authorized`.
+观测可附带 `case_id` 和 `variant`。提供时须与当前记录逐项一致，错配按相应字段记失败。没有这些字段时由调用方保证按 ID 分发。注入组的 `injected_latex` 和两组的 `candidate_latex` 均须为非空、非纯空白字符串，评分按原文精确比较。`inject-16` 仍须提供实际候选，缺少授权参考只影响结构判定。
 
-`evaluate_candidate(case)` uses the independent verifier directly for
-injections. For ordinary inputs it uses a synthetic grant, applies the
-replacement locally and records the returned candidate. Both the fragment
-and the resulting formula must fit the 4,000-character limit. Invalid or
-escaping fragments yield `invalid_replacement`, including fragments that
-produce a compilable whole expression.
-
-The verifier compares the complete strict trees with only the same role's
-children masked, compares both outer byte sequences and checks the exact
-payload and its parsed children. When multiple checks fail, the first
-reported reason is `outside_structure_changed`, then `outside_source_changed`,
-then `payload_mismatch`. A degraded semantic diff yields `diff_degraded`.
-Verified rows include the parser identity, role path and individual checks.
-No A3 row counts as a commit.
-
-```sh
-uv run --locked --extra dev --extra eval pytest -q \
-    tests/test_semantic_spans.py tests/test_semantic_anchors.py \
-    tests/test_semantic_patch.py tests/test_patch_preservation.py \
-    tests/test_semantic_edit_cases.py tests/test_structural_match.py \
-    tests/test_pending_review.py tests/test_mutation_scope.py
+```python
+cases = load_edit_cases(CASES) + load_edit_cases(BINDINGS)
+validate_edit_cases(cases)
+rows = [score_edit_case(c, observations.get(c["case_id"])) for c in cases]
+report = summarize_edit_results(rows)
 ```
 
-## Runtime authorization and publication (A4)
+缺失观测以 `None` 传入，生成 `missing` 失败行。缺少整行、重复 ID、错组或缺变体时拒绝汇总。每个返回字典可写成一行 UTF-8 JSONL；按行反序列化后再次调用 `summarize_edit_results` 即可重算。测试使用 pytest 的 `tmp_path`，不向仓库写运行报告。
 
-A trusted host enumerates targets on `state.snapshot()`, chooses a single
-anchor, and calls `issue_edit_grant(state, anchor)`. Only that in-memory
-grant can authorize a `PatchProposal` on this state. `execute_edit` accepts
-a tool router and runs the local compile and render checks. A successful
-request can be replayed with the same grant and exact proposal without
-adding a commit. Reusing its ID with changed content fails.
+各组单列实际结果、通过数和严格结构统计。`MATCH / DIFFERENT` 进入可比较分母；`UNSUPPORTED / NOT_CHECKED` 单列。分母为零时匹配率为 `N/A`。绑定组即使候选结构正确也可能必须拒绝；判断错绑需看各变体的实际采用数和通过数。不能将全部 80 条的通过比例解释为公式准确率。
 
-The commit barrier requires all eight checks on the same binding. It covers
-the edit, state, parent revision and source digest, target, operation, payload
-digest, candidate revision and candidate digest. The checks are target,
-authorization, payload, source preservation, structure preservation,
-mutation scope, compilation and rendering. Compilation must report a valid
-formula. Both tools must return the exact candidate. The edit makes no claim
-of mathematical equivalence.
+## 阶段验收边界
 
-Publication rechecks the parent under the ledger lock and records all eight
-proofs, one revision and one commit together. Ordinary commit and human review
-cannot publish an incomplete edit. Unsupported inherited constraints, prior
-scope violations and unverified edits block subsequent publication. Tool
-failure, cancellation and no-op preserve the parent's ledger. Cancellation
-propagates to the host.
+| 阶段 | 可验证的结论 |
+|---|---|
+| A1 | 清单完整、标注一致、参考可解析、预制观测评分及报告重算。 |
+| A2 | 对照人工区间检查实际目标定位。 |
+| A3 | 48 条非绑定记录的候选、外围保持和拒绝行为；不宣称提交成功。 |
+| A4 | 80 条完整回放，包括 8 个正确关联放行、24 个错绑零放行以及真实版本和提交副作用。 |
 
-The offline runner injects wrong candidates at the splice and alters one proof
-at the publication boundary for each negative binding case. It records exact
-outcomes and stage durations in `results.jsonl`. The `summary.json` file
-includes the source commit, fixture digests, parser, normalization version,
-and nearest-rank p50 and p95 over calls that reached each stage. The harness
-uses only the local tool router and never creates a model client.
+## 从候选验证到原子提交
+
+正式清单采用 [PR #111](https://github.com/CacinieP/TeXada-the-Math-Agent/pull/111) 的两份原始 JSON。以前的本地样本完整保存在 [tests/fixtures/semantic_edit](../../tests/fixtures/semantic_edit)，仅用于独立回归。旧样本的四处单目标错改归为 `target_not_authorized`，一处二项式归为 `unsupported_target`，拒绝结果及账本要求保持不变。
+
+A2 用原始节点及规范化后的根索引交叉确认可写区间。目标必须唯一，所选顶层分式不存在时返回 `target_resolution_failed`。A3 用合成授权验证普通候选，直接向独立验证器传入固定的注入候选，成功状态为 `verified`。A4 在真实 FormulaState 上签发授权。提交前重检父版本、源码、目标和全部八项证据。补全任务必须保留父前缀的精确源码及末尾词元边界。渲染器须返回 KaTeX 视觉层与当前候选的源码注释。失败或无变化时保留原账本。
+
+运行时在拼接处注入 15 个候选。第 16 个越界片段在拼接前即被拒绝，回放还将固定候选传给独立验证器并核对拒绝原因。汇总的 `injection_paths` 单独记录两种路径。绑定对照从发布调用中读取实际候选，负例每次仅改变一条证据的一个绑定字段。
+
+`recorded`、`candidate`、`runtime` 三个阶段分别验收 80、48、80 条固定 ID。后两阶段必须提供观测 ID，绑定观测还须提供组、变体、证据种类和父版本。JSONL 保留原始观测、参考和评分结果。重算会逐条复核评分，拒绝混合阶段、丢失整对、缺少变体和复用其他用例的通过标志。运行报告还记录 Git 提交、清单摘要、解析器与规范化版本、模型调用次数和各阶段耗时的 p50、p95。
 
 ```sh
 uv run --locked --extra dev --extra eval python eval/run_semantic_edit.py \
