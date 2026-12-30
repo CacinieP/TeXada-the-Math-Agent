@@ -138,3 +138,23 @@ def test_planner_projection_is_compact_and_revision_scoped():
         "committed": False,
         "evidence": [{"kind": "compile_tex", "ok": True, "sequence": 1}],
     }
+
+
+def test_snapshot_identity_is_state_specific_even_with_the_same_source():
+    left, right = FormulaState("x"), FormulaState("x")
+    assert left.snapshot().state_id != right.snapshot().state_id
+    assert left.snapshot().source_hash == right.snapshot().source_hash
+    assert left.snapshot().revision == 1
+
+
+@pytest.mark.parametrize("origin", ["semantic_edit", "tool:repair_tex"])
+def test_ordinary_commit_may_not_authorize_a_partial_semantic_edit(origin):
+    state = FormulaState("x")
+    state.revise("y", expected_revision=1, origin=origin)
+    if origin == "tool:repair_tex":
+        state.add_evidence(revision=2, kind="edit_target", ok=True)
+    state.add_evidence(revision=2, kind="compile_tex", ok=True, output={"valid": True})
+    state.add_evidence(revision=2, kind="render_math", ok=True)
+    with pytest.raises(CommitBarrierError, match="verified publication"):
+        state.commit(expected_revision=2)
+    assert not state.committed

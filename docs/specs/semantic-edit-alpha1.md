@@ -101,3 +101,42 @@ uv run --locked --extra dev --extra eval pytest -q \
     tests/test_semantic_edit_cases.py tests/test_structural_match.py \
     tests/test_pending_review.py tests/test_mutation_scope.py
 ```
+
+## Runtime authorization and publication (A4)
+
+A trusted host enumerates targets on `state.snapshot()`, chooses a single
+anchor, and calls `issue_edit_grant(state, anchor)`. Only that in-memory
+grant can authorize a `PatchProposal` on this state. `execute_edit` accepts
+a tool router and runs the local compile and render checks. A successful
+request can be replayed with the same grant and exact proposal without
+adding a commit. Reusing its ID with changed content fails.
+
+The commit barrier requires all eight checks on the same binding. It covers
+the edit, state, parent revision and source digest, target, operation, payload
+digest, candidate revision and candidate digest. The checks are target,
+authorization, payload, source preservation, structure preservation,
+mutation scope, compilation and rendering. Compilation must report a valid
+formula. Both tools must return the exact candidate. The edit makes no claim
+of mathematical equivalence.
+
+Publication rechecks the parent under the ledger lock and records all eight
+proofs, one revision and one commit together. Ordinary commit and human review
+cannot publish an incomplete edit. Unsupported inherited constraints, prior
+scope violations and unverified edits block subsequent publication. Tool
+failure, cancellation and no-op preserve the parent's ledger. Cancellation
+propagates to the host.
+
+The offline runner injects wrong candidates at the splice and alters one proof
+at the publication boundary for each negative binding case. It records exact
+outcomes and stage durations in `results.jsonl`. The `summary.json` file
+includes the source commit, fixture digests, parser, normalization version,
+and nearest-rank p50 and p95 over calls that reached each stage. The harness
+uses only the local tool router and never creates a model client.
+
+```sh
+uv run --locked --extra dev --extra eval python eval/run_semantic_edit.py \
+    --cases eval/semantic_edit_cases.json --bindings eval/semantic_edit_bindings.json \
+    --output-dir /tmp/texada-semantic-edit-alpha1
+uv run --locked --extra dev --extra cas-eval --extra eval ruff check .
+uv run --locked --extra dev --extra cas-eval --extra eval pytest
+```

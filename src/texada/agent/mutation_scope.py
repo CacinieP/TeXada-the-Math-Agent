@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from texada.runtime import FormulaState
 from texada.semantic import SemanticDiffer
 from texada.semantic.structure import UnsupportedStructure, canonical_structure
+
+if TYPE_CHECKING:
+    from texada.runtime.formula import FormulaState
 
 
 class MutationVerdict(StrEnum):
@@ -19,6 +21,7 @@ class MutationVerdict(StrEnum):
 
 
 class TransitionKind(StrEnum):
+    SEMANTIC_EDIT = "semantic_edit"
     CANDIDATE_SYNTHESIS = "candidate_synthesis"
     SYNTAX_REPAIR = "syntax_repair"
     COMPLETION_PREFIX = "completion_prefix"
@@ -33,6 +36,7 @@ class MutationGrant:
     kind: TransitionKind
     source_prefix: str = ""
     uncertain_role_paths: tuple[str, ...] = ()
+    edit_role: str = ""
 
 
 @dataclass
@@ -122,9 +126,11 @@ class MutationScopeGuard:
     """
 
     def __init__(
-        self, *, task: str = "nl", prefix: str = "", uncertain_roles: tuple[str, ...] = ()
+        self, *, task: str = "nl", prefix: str = "", uncertain_roles: tuple[str, ...] = (),
+        edit_role: str = "",
     ):
         self.task = task
+        self.edit_role = edit_role
         self.prefix = prefix
         if any(
             not isinstance(path, str)
@@ -139,6 +145,15 @@ class MutationScopeGuard:
         self.uncertain_roles = tuple(uncertain_roles)
 
     def grant(self, origin: str) -> MutationGrant:
+        if self.task == "semantic_edit" or origin == "semantic_edit":
+            if (
+                self.task != "semantic_edit" or origin != "semantic_edit"
+                or not re.fullmatch(r"root\[\d+\]\.(numerator|denominator)", self.edit_role)
+            ):
+                raise ValueError("target_not_authorized")
+            return MutationGrant(TransitionKind.SEMANTIC_EDIT, edit_role=self.edit_role)
+        if self.task not in {"nl", "completion", "ocr", "repair"}:
+            raise ValueError("unknown mutation task")
         if origin == "tool:repair_tex":
             return MutationGrant(TransitionKind.SYNTAX_REPAIR, source_prefix=self.prefix)
         if self.task == "completion":
@@ -167,7 +182,9 @@ class MutationScopeGuard:
             parent_revision,
             child_revision,
             "unchanged",
-            authorized_role_paths=list(grant.uncertain_role_paths),
+            authorized_role_paths=(
+                [grant.edit_role] if grant.edit_role else list(grant.uncertain_role_paths)
+            ),
             semantics_preserving_declared=grant.kind
             in {
                 TransitionKind.SYNTAX_REPAIR,
@@ -246,8 +263,8 @@ class MutationScopeGuard:
             # suffix is provisional and may be changed by completion review.
             result.basis = "completion_prefix_tokens"
             return result
-        if grant.kind == TransitionKind.OCR_ROLES and all(
-            any(_in_role(change["path"], role) for role in grant.uncertain_role_paths)
+        if grant.kind in {TransitionKind.OCR_ROLES, TransitionKind.SEMANTIC_EDIT} and all(
+            any(_in_role(change["path"], role) for role in result.authorized_role_paths)
             for change in result.footprint
         ):
             return result

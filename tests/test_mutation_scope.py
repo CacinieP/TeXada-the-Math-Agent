@@ -318,3 +318,23 @@ async def test_later_restoration_does_not_erase_unauthorized_transition(tmp_path
         for item in result.formula_ledger["evidence"]
         if item["kind"] == "mutation_scope"
     )
+
+
+@pytest.mark.parametrize("task,origin", [
+    ("semantic_edit", "tool:repair_tex"), ("semantic_edit", "semantic_edit"),
+    ("ocr", "semantic_edit"), ("nl", "semantic_edit"), ("edit", "planner"),
+])
+def test_no_implicit_edit_grants(task, origin):
+    with pytest.raises(ValueError):
+        MutationScopeGuard(task=task, uncertain_roles=("root[0].numerator",)).grant(origin)
+
+
+def test_semantic_edit_footprint_only_allows_the_authorized_occurrence():
+    guard = MutationScopeGuard(task="semantic_edit", edit_role="root[2].numerator")
+    args = dict(origin="semantic_edit", parent_revision=1, child_revision=2)
+    source = r"\frac{x}{y}+\frac{x}{y}"
+    good = guard.assess(source, r"\frac{x}{y}+\frac{a}{y}", **args)
+    bad = guard.assess(source, r"\frac{a}{y}+\frac{x}{y}", **args)
+    assert good.verdict == MutationVerdict.ALLOWED
+    assert not good.semantics_preserving_declared
+    assert bad.verdict == MutationVerdict.OUT_OF_SCOPE
