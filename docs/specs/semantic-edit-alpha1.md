@@ -1,0 +1,69 @@
+# Semantic edit alpha.1 · 顶层分式的局部编辑
+
+An edit replaces one explicit numerator or denominator in a top-level `\frac`.
+For `\frac{x}{y}+\frac{x}{y}`, changing the second numerator to `x+1` must
+produce exactly `\frac{x}{y}+\frac{x+1}{y}`. Moving the edit to the first
+fraction fails, as does dropping whitespace outside the selected argument.
+
+This offline protocol exercises [golden set evidence](../adr/013-golden-set-evidence.md)
+and the [deterministic patch model](../adr/015-semantic-patch-apply-model.md).
+It uses no models, remote services, history writes or UI. The results measure
+the implementation on synthetic examples. They cannot measure how often a
+planner will select the intended target.
+
+## Contract
+
+The operation is `replace_subtree`. The target selects the 1-based occurrence
+of a top-level fraction and the role `numerator` or `denominator`. Nested
+content may be replaced as a unit. Inner targets, implicit arguments and
+ambiguous top-level mappings are outside this protocol. Display spans include
+the braces. Editable spans exclude only that outer pair and use 0-based Python
+code points with an exclusive end. For `\frac{x+1}{y}` the numerator occupies
+`[5,10)` and the writable interval is `[6,9)`. Convert parser UTF-16 offsets
+before slicing. Both surrounding UTF-8 byte sequences must survive unchanged.
+
+| Stage | Evidence | What remains untested at that stage |
+|---|---|---|
+| A1 | Validate 80 authored inputs, references, ranges and scoring rules with prebuilt observations | Production location, generation, verification and commit |
+| A2 | Compare revision-bound anchors with the authored spans | Whether the replacement preserves its surroundings |
+| A3 | Verify candidates on the first 48 cases, including separate injections | Real authorization, tool evidence and publication |
+| A4 | Replay all 80 against the runtime and count actual revisions and commits | Model quality and end-user acceptance |
+
+## Frozen corpus and scoring
+
+The two JSON files have `schema_version` 1. [Cases](../../eval/semantic_edit_cases.json)
+contain 16 normal edits in 8 pairs, 16 injected candidates, 8 exact no-ops
+and 8 unsupported inputs. [Bindings](../../eval/semantic_edit_bindings.json)
+contain 8 groups of 4. Each group changes a single association for one
+evidence kind. Compare a correct binding against the adjacent same-role
+target, an earlier parent revision, and another candidate at the same revision.
+
+References and editable intervals are authored independently of the production
+locator and applier. Each synthetic record awaits independent review. The
+runtime receives only input fields. `expected` and the recorded ranges are
+used by evaluators to judge the result. Keep the reference files versioned
+and put JSONL observations and summaries in a temporary directory.
+
+- An ordinary pair passes only if both exact outputs are correct. Observe
+  `verified` at A3 and `applied` at A4. For each applied edit the observed
+  revision and commit counts must each increase by one.
+- Exact no-ops return `unchanged`. An injection or mismatched binding must
+  return `rejected`. Unlocatable inputs return `unsupported`. Every negative
+  observation includes the frozen reason. All three outcomes preserve the
+  original source and add no revision or commit.
+- `unsupported_argument_form` covers bare arguments, binomials and display
+  variants. `ambiguous_structure_mapping` covers transparent top-level
+  grouping and spacing commands. `unreliable_parser` covers untrustworthy
+  trees, including an empty fraction argument. A missing reliable location
+  yields `span_unavailable`. A binding mismatch yields `evidence_binding_mismatch`.
+- [The scorer](../../eval/semantic_edit_lib.py) keeps structural `MATCH`,
+  `DIFFERENT`, `UNSUPPORTED` and `NOT_CHECKED` separate from exact text.
+  A missing observation fails. A zero denominator gives `N/A`. Score
+  each manifest ID once, validate the result IDs against the manifest,
+  then recompute outcome counts with `summarize_edit_results(rows)`.
+
+Run the A1 contract tests from the repository root.
+
+```sh
+uv run --locked --extra dev --extra eval pytest -q tests/test_semantic_edit_cases.py
+```

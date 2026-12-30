@@ -38,6 +38,7 @@ This directory keeps technical and maintenance documentation. Community health f
 
 | Document | Purpose |
 |----------|---------|
+| [Semantic edit alpha.1](specs/semantic-edit-alpha1.md) / [分式语义编辑](specs/semantic-edit-alpha1.md) | Offline fraction edits, exact source preservation, binding checks and scoring rules. |
 | [Golden set evidence I design](specs/2026-09-19-golden-set-evidence-i-design.md) / [证据闭环 I 设计](specs/2026-09-19-golden-set-evidence-i-design.md) | Iteration 1 design: golden set automation, repair dataset, recorded and real execution modes, acceptance gates. |
 | [Golden set evidence I implementation plan](specs/2026-09-19-golden-set-evidence-i-plan.md) | Task-by-task implementation plan for the Iteration 1 golden set, including CI wiring and baseline reporting. |
 | [Llama-server runtime design](specs/2026-09-19-llama-server-runtime-design.md) | Iteration 1.5 design: built-in llama-server sidecar, three-backend selection, in-app lifecycle and model pull. |
