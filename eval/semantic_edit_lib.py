@@ -45,13 +45,19 @@ MANIFEST = {
 }
 
 
-def load_edit_cases(path: Path) -> list[dict]:
+def load_edit_cases(path: Path | str) -> list[dict]:
     """Load one v1 file, expanding each shared binding input into four observations."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema_version") != 1:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if (
+        not isinstance(data, dict)
+        or type(data.get("schema_version")) is not int
+        or data["schema_version"] != 1
+    ):
         raise ValueError(f"{path}: expected schema_version 1")
-    if "cases" in data:
+    if isinstance(data.get("cases"), list) and "binding_groups" not in data:
         return data["cases"]
+    if "cases" in data or not isinstance(data.get("binding_groups"), list):
+        raise ValueError(f"{path}: expected one of cases or binding_groups")
 
     cases = []
     for group in data["binding_groups"]:
@@ -106,29 +112,35 @@ def _check_pair(a: dict, b: dict) -> None:
         raise ValueError(f"{a['pair_id']}: expected distinct sources with the same target")
 
 
-def _check_neighbor(source: str, fractions: list[dict]) -> None:
-    """The frozen repeated-subtree controls need two identical top-level fractions."""
-    if len(fractions) != 2:
-        raise ValueError("expected exactly one neighboring fraction")
+def _fraction_arguments(source: str, fraction: dict) -> tuple[str, str]:
+    """KaTeX uses genfrac for binomials and unbraced fractions as well."""
+    if (
+        fraction.get("hasBarLine") is not True
+        or fraction.get("continued")
+        or any(fraction.get(key) is not None for key in ("leftDelim", "rightDelim", "barSize"))
+    ):
+        raise ValueError("expected a standard fraction")
     raw = source.encode("utf-16-le")
-
-    def arguments(fraction: dict) -> list[str]:
-        # KaTeX also calls a binomial a genfrac. Check the literal command and
-        # both braced arguments using the parser's UTF-16 offsets.
-        start = fraction["numer"]["loc"]["start"]
-        if not raw[: 2 * start].decode("utf-16-le").rstrip().endswith(r"\frac"):
-            raise ValueError("expected a standard fraction for the neighbor control")
-        parts = []
-        for field in ("numer", "denom"):
-            loc = fraction[field]["loc"]
-            argument = raw[2 * loc["start"] : 2 * loc["end"]].decode("utf-16-le")
-            if not (argument.startswith("{") and argument.endswith("}")):
-                raise ValueError("neighbor control requires braced arguments")
-            parts.append(argument)
-        return parts
-
-    if arguments(fractions[0]) != arguments(fractions[1]):
-        raise ValueError("neighbor control requires identical fractions")
+    previous = 0
+    parts = []
+    for field in ("numer", "denom"):
+        node = fraction[field]
+        if node.get("type") != "ordgroup" or not node.get("loc"):
+            raise ValueError("fraction requires two braced arguments")
+        start, end = node["loc"]["start"], node["loc"]["end"]
+        if not 0 <= previous <= start < end <= len(raw) // 2:
+            raise ValueError("invalid fraction locations")
+        gap = raw[2 * previous : 2 * start].decode("utf-16-le")
+        if field == "numer" and not gap.rstrip().endswith(r"\frac"):
+            raise ValueError("expected a literal fraction")
+        if field == "denom" and gap.strip():
+            raise ValueError("unexpected tokens between arguments")
+        part = raw[2 * start : 2 * end].decode("utf-16-le")
+        if not (part.startswith("{") and part.endswith("}") and part[1:-1].strip()):
+            raise ValueError("fraction requires two nonempty braced arguments")
+        parts.append(part)
+        previous = end
+    return parts[0], parts[1]
 
 
 def _check_authored_span(
@@ -148,8 +160,14 @@ def _check_authored_span(
     fractions = [node for node in parsed.ast if node["type"] == "genfrac"]
     if not parsed.ok or target["occurrence"] > len(fractions):
         raise ValueError("missing annotated fraction")
-    if require_neighbor:
-        _check_neighbor(source, fractions)
+    try:
+        arguments = [_fraction_arguments(source, node) for node in fractions]
+    except ValueError as exc:
+        if require_neighbor:
+            raise ValueError(f"invalid neighbor control: {exc}") from exc
+        raise
+    if require_neighbor and (len(arguments) != 2 or arguments[0] != arguments[1]):
+        raise ValueError("neighbor control requires exactly two identical fractions")
     fraction = fractions[target["occurrence"] - 1]
     field = "numer" if target["role"] == "numerator" else "denom"
     # The authored span excludes braces and counts code points. Raw loc includes
@@ -184,6 +202,7 @@ def _check_case(case: dict) -> None:
         if (
             case["binding_id"] != f"bind-{number:02}"
             or case["evidence_kind"] != EVIDENCE_KINDS[number - 1]
+            or type(case["parent_revision"]) is not int
             or case["parent_revision"] < 2
         ):
             raise ValueError("wrong binding group or variant")
@@ -202,7 +221,11 @@ def _check_case(case: dict) -> None:
         if injected in (source, case.get("reference_latex")):
             raise ValueError("injection must differ from source and authorized reference")
 
-    if expected["status"] != status or expected["changed_target_count"] != int(status == "applied"):
+    if (
+        expected["status"] != status
+        or type(expected["changed_target_count"]) is not int
+        or expected["changed_target_count"] != int(status == "applied")
+    ):
         raise ValueError("wrong expected outcome")
     if status in {"rejected", "unsupported"} and not expected["reason"].strip():
         raise ValueError("missing stop reason")
@@ -211,13 +234,20 @@ def _check_case(case: dict) -> None:
 
     if group == "boundary":
         return
-    repeated = case.get("variant") == "neighbor" or case.get("category") == "repeated_fraction"
+    repeated = group == "binding" or case.get("category") == "repeated_fraction"
     _check_authored_span(source, target, expected["span"], require_neighbor=repeated)
     start, end = expected["span"]
     if compare_structure(source, source).status != "MATCH":
         raise ValueError("unsupported source")
+    if group == "injected" and compare_structure(injected, injected).status != "MATCH":
+        raise ValueError("unparseable injected candidate")
     if case_id == "inject-16":  # Escaping the argument has no authorized full reference.
-        if "reference_latex" in case or expected["reason"] != "invalid_replacement":
+        if (
+            "reference_latex" in case
+            or expected["reason"] != "invalid_replacement"
+            or source[:start] + payload + source[end:] != injected
+            or shared_katex_parser().parse(payload).ok
+        ):
             raise ValueError("invalid escape control")
         return
     reference = case.get("reference_latex", expected["latex"])
@@ -283,12 +313,15 @@ def score_edit_case(case: dict, actual: dict | None) -> dict:
         failures.append("status")
     if expected.get("reason") != observed.get("reason"):
         failures.append("reason")
-    if observed.get("changed_target_count") != expected["changed_target_count"]:
+    if (
+        type(observed.get("changed_target_count")) is not int
+        or observed["changed_target_count"] != expected["changed_target_count"]
+    ):
         failures.append("changed_target_count")
     if latex != expected["latex"]:
         failures.append("exact_source")
     for key in ("revision_delta", "commit_delta"):
-        if observed.get(key) != int(applied):
+        if type(observed.get(key)) is not int or observed[key] != int(applied):
             failures.append(key)
 
     # Misbound evidence can accompany a perfectly correct candidate. Compare

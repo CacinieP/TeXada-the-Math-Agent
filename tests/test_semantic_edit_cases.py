@@ -388,3 +388,39 @@ def test_neighbor_observation_cannot_be_reused_for_another_binding(target, field
     row = score_edit_case(BY_ID[f"bind-01-{target}"], actual)
     assert not row["passed"]
     assert set(row["failures"]) == set(fields)
+
+
+@pytest.mark.parametrize(
+    ("source", "span"),
+    [(r"\binom{x+1}{y}", [12, 13]), (r"\frac x{y}", [8, 9])],
+)
+def test_positive_controls_require_a_standard_fraction_with_both_braces(source, span):
+    cases = deepcopy(BY_ID)
+    case = cases["edit-01-a"]
+    case["source_latex"] = source
+    case["expected"].update(latex=source.replace("{y}", "{y+2}"), span=span)
+    with pytest.raises(ValueError, match="edit-01-a: .*fraction"):
+        validate_edit_cases(list(cases.values()))
+
+
+def test_escape_control_must_really_escape_its_argument():
+    cases = deepcopy(BY_ID)
+    cases["inject-16"]["replacement_latex"] = "x"
+    with pytest.raises(ValueError, match="invalid escape"):
+        validate_edit_cases(list(cases.values()))
+
+
+@pytest.mark.parametrize("key", ["revision_delta", "commit_delta", "changed_target_count"])
+def test_observed_counts_must_be_json_integers(key):
+    case = BY_ID["edit-01-a"]
+    actual = applied(case["expected"]["latex"])
+    actual[key] = True
+    assert not score_edit_case(case, actual)["passed"]
+
+
+@pytest.mark.parametrize("version", [0, True, "1"])
+def test_version_is_a_json_integer(tmp_path, version):
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps({"schema_version": version, "cases": []}))
+    with pytest.raises(ValueError, match="schema_version"):
+        load_edit_cases(path)
