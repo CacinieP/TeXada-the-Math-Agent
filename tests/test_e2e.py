@@ -74,7 +74,9 @@ def _assert_deterministic_commit(data, *, task, rule, latex):
     assert [c["name"] for c in step["tool_calls"]] == ["compile_tex", "render_math"]
     compiled, rendered = step["observations"]
     assert compiled["tool"] == "compile_tex" and compiled["output"]["valid"] is True
-    assert rendered["tool"] == "render_math" and rendered["output"]["katex_html"]
+    # Traces omit bulky HTML. The top-level response carries the rendered result.
+    assert rendered["tool"] == "render_math" and rendered["output"]["mode"] == "katex"
+    assert '<span class="katex">' in data["katex_html"]
     for observation in (compiled, rendered):
         assert observation["ok"] is True
         assert observation["revision"] == data["revision"] == 1
