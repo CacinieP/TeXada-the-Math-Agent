@@ -344,7 +344,11 @@ def test_mirror_preference_survives_restart_and_explicit_false_overrides(tmp_pat
     assert calls == [True, False, True]
 
 
-def test_switching_only_download_source_leaves_running_service_alone(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "host",
+    ["http://127.0.0.1:8080", "127.0.0.1:8080", "http://127.0.0.1:8080/v1/"],
+)
+def test_switching_only_download_source_leaves_running_service_alone(tmp_path, monkeypatch, host):
     from unittest.mock import AsyncMock
 
     from texada.api import create_app
@@ -359,8 +363,33 @@ def test_switching_only_download_source_leaves_running_service_alone(tmp_path, m
             "backend", "llama_server_host", "llama_server_binary", "llama_models_dir",
             "inference_timeout_seconds", "api_request_timeout_seconds",
         )}
-        assert client.post(settings, json={**draft, "hf_mirror": True}).json()["hf_mirror"]
+        draft["llama_server_host"] = host
+        for mirror in (True, False):
+            saved = client.post(settings, json={**draft, "hf_mirror": mirror}).json()
+            assert saved["hf_mirror"] is mirror
+            assert saved["llama_server_host"] == current["llama_server_host"]
         stop.assert_not_awaited()
-        changed = {**draft, "hf_mirror": False, "llama_models_dir": str(tmp_path / "other")}
-        assert not client.post(settings, json=changed).json()["hf_mirror"]
+        changed = {**draft, "hf_mirror": True, "llama_models_dir": str(tmp_path / "other")}
+        assert client.post(settings, json=changed).json()["hf_mirror"]
         stop.assert_awaited_once()
+
+
+def test_new_host_stops_service_once_then_raw_form_can_toggle_mirror(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    stop = AsyncMock()
+    monkeypatch.setattr("texada.api.LlamaServerManager.stop", stop)
+    settings = "/api/settings/backend"
+    draft = {"llama_server_host": "127.0.0.1:8081/v1"}
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        for mirror in (False, True):
+            saved = client.post(settings, json={**draft, "hf_mirror": mirror}).json()
+            assert saved["llama_server_host"] == "http://127.0.0.1:8081"
+            assert saved["hf_mirror"] is mirror
+            stop.assert_awaited_once()
+    restored = TeXadaConfig(data_dir=tmp_path)
+    assert restored.llama_server_host == "http://127.0.0.1:8081"
+    assert restored.hf_mirror is True

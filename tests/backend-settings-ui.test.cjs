@@ -97,6 +97,46 @@ test('editing runtime paths disables service actions until that exact draft is s
   assert.equal(f.els.btnLlamaStart.disabled, true);
 });
 
+test('a normalized host is displayed and reused on a mirror-only save', async () => {
+  const f = fixture(); await f.context.loadBackendSettings();
+  const canonical = 'http://127.0.0.1:8081';
+  const save = f.context.apiSaveBackendSettings;
+  f.context.apiSaveBackendSettings = async payload => ({
+    ...await save(payload), llama_server_host: canonical,
+  });
+  f.els.llamaHostInput.value = '127.0.0.1:8081/v1';
+  await f.context.saveBackendSettings();
+  assert.equal(f.els.llamaHostInput.value, canonical);
+  assert.equal(f.els.btnLlamaStart.disabled, false);
+  f.els.hfMirrorInput.checked = true;
+  await f.context.saveBackendSettings();
+  assert.equal(f.sent[1].llama_server_host, canonical);
+  assert.equal(f.sent[1].hf_mirror, true);
+  assert.equal(f.els.btnLlamaPull.disabled, false);
+});
+
+test('a save response cannot overwrite or mark newer host and mirror drafts as saved', async () => {
+  const f = fixture(); await f.context.loadBackendSettings();
+  let finish;
+  f.context.apiSaveBackendSettings = payload => new Promise(resolve => {
+    finish = () => resolve({...defaults, ...payload, llama_server_host: 'http://127.0.0.1:8081'});
+  });
+  f.els.llamaHostInput.value = '127.0.0.1:8081';
+  const saving = f.context.saveBackendSettings();
+  f.els.llamaHostInput.value = '127.0.0.1:8082';
+  f.els.hfMirrorInput.checked = true;
+  finish(); await saving;
+  assert.equal(f.els.llamaHostInput.value, '127.0.0.1:8082');
+  assert.equal(f.els.hfMirrorInput.checked, true);
+  assert.equal(f.els.btnLlamaPull.disabled, true);
+  f.els.llamaHostInput.value = 'http://127.0.0.1:8081';
+  f.context.updateLlamaSectionVisibility();
+  assert.equal(f.els.btnLlamaPull.disabled, true);
+  f.els.hfMirrorInput.checked = false;
+  f.context.updateLlamaSectionVisibility();
+  assert.equal(f.els.btnLlamaPull.disabled, false);
+});
+
 
 test('remote text and OCR each save their own endpoint, model and key', async () => {
   const f = fixture(); await f.context.loadBackendSettings();

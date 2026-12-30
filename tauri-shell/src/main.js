@@ -2056,10 +2056,16 @@
     try {
       const cfg = await apiSaveBackendSettings(payload);
       savedBackend = cfg.backend;
-      if (backend === 'llama_server') savedLlamaSettings = {
-        host: payload.llama_server_host, binary: payload.llama_server_binary, models: payload.llama_models_dir,
-        mirror: payload.hf_mirror,
-      };
+      if (backend === 'llama_server') {
+        savedLlamaSettings = {
+          host: cfg.llama_server_host, binary: cfg.llama_server_binary,
+          models: cfg.llama_models_dir, mirror: cfg.hf_mirror,
+        };
+        // The server normalizes host URLs. Preserve any edit made during the save.
+        if (els.llamaHostInput.value.trim() === payload.llama_server_host) {
+          els.llamaHostInput.value = cfg.llama_server_host;
+        }
+      }
       if (backend === 'openai_compatible') {
         els.openaiKeyInput.value = '';
         els.openaiVisionKeyInput.value = '';

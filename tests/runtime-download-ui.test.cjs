@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { ReadableStream } = require('node:stream/web');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../tauri-shell/src/main.js'), 'utf8');
+const html = fs.readFileSync(require('node:path').join(__dirname, '../tauri-shell/src/index.html'), 'utf8');
+const domSource = source.slice(source.indexOf('  const els = {'), source.indexOf('  // ── Helpers ──'));
 const start = source.indexOf('  async function llamaPull()');
 const end = source.indexOf('\n  // ── OCR', start);
 const functionSource = source.slice(start, end);
@@ -102,6 +104,26 @@ function assertRecovered(f, controlled) {
   assert.equal(f.els.btnLlamaPull.getAttribute('aria-busy'), undefined);
   assert.equal(controlled.stream.locked, false);
 }
+
+test('one initially unchecked mirror control has a translated label and a live DOM binding', () => {
+  const inputs = html.match(/<input\b[^>]*\bid="[^"]*mirror[^"]*"[^>]*>/g);
+  assert.equal(inputs?.length, 1);
+  assert.match(inputs[0], /\bid="hf-mirror-input"/);
+  assert.match(inputs[0], /\btype="checkbox"/);
+  assert.doesNotMatch(inputs[0], /\schecked(?:\s|=|\/?>)/);
+  const label = html.match(/<label\b[^>]*\bfor="hf-mirror-input"[^>]*>/)?.[0];
+  const key = label?.match(/\bdata-i18n="([^"]+)"/)?.[1];
+  assert.ok(key);
+  for (const language of ['zh', 'en']) {
+    const { context } = fixture([], language);
+    assert.match(context.t(key), /hf-mirror\.com/);
+  }
+  const checkbox = { checked: false };
+  const context = vm.createContext({
+    document: { getElementById: id => id === 'hf-mirror-input' ? checkbox : null },
+  });
+  assert.equal(vm.runInContext(domSource + '\nels.hfMirrorInput', context), checkbox);
+});
 
 test('model download uses the resolved backend and consumes split progress events', async () => {
   const controlled = controlledStream();
@@ -311,13 +333,41 @@ test('completion cannot enable a download button while its saved settings are di
   assert.equal(f.els.btnLlamaPull.disabled, false);
 });
 
-test('the mirror checkbox changes the actual pull request', async () => {
-  const controlled = controlledStream();
-  controlled.enqueue(new TextEncoder().encode(JSON.stringify(COMPLETE)));
-  controlled.close();
-  const f = fixture([{controlled}]);
-  f.els.hfMirrorInput.checked = f.context.savedLlamaSettings.mirror = true;
+test('direct failure waits for a saved mirror choice and manual retry; unchecking restores direct access', async () => {
+  const failed = closedStream([
+    { file: 'model.gguf', received: 0, error: 'ConnectError: huggingface.co' },
+    { all_done: true, success: false, error: 'ConnectError: huggingface.co' },
+  ]);
+  const retried = closedStream([COMPLETE]);
+  const direct = closedStream([COMPLETE]);
+  const f = fixture([{ controlled: failed }, { controlled: retried }, { controlled: direct }]);
   await f.start();
-  assert.deepEqual(JSON.parse(f.requests[0].options.body), {mirror: true});
-  assertRecovered(f, controlled);
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(JSON.parse(f.requests[0].options.body), { mirror: false });
+  assert.equal(f.els.hfMirrorInput.checked, false);
+  assert.match(f.els.llamaPullProgress.textContent, /Download failed: ConnectError: huggingface\.co/);
+  assertRecovered(f, failed);
+  const save = source.slice(source.indexOf('  function setBackendControlsBusy('), source.indexOf('  // ── llama-server runtime'));
+  vm.runInContext(save, f.context);
+  Object.assign(f.els, {
+    inferenceTimeoutInput: { value: '90' }, apiTimeoutInput: { value: '240' },
+    openaiKeyInput: {}, openaiVisionKeyInput: {}, backendSaveStatus: {},
+  });
+  f.context.document.getElementById = () => ({});
+  f.context.apiSaveBackendSettings = async payload => ({ ...payload });
+  f.context.checkBackend = async () => {};
+  for (const [mirror, stream] of [[true, retried], [false, direct]]) {
+    f.els.hfMirrorInput.checked = mirror;
+    f.context.updateLlamaSectionVisibility();
+    assert.equal(f.els.btnLlamaPull.disabled, true);
+    const count = f.requests.length;
+    await f.context.saveBackendSettings();
+    assert.equal(f.els.btnLlamaPull.disabled, false);
+    assert.equal(f.requests.length, count);
+    await f.start();
+    assert.equal(f.requests.length, count + 1);
+    assert.deepEqual(JSON.parse(f.requests[count].options.body), { mirror });
+    assert.equal(f.els.llamaPullProgress.textContent, 'Model download complete');
+    assertRecovered(f, stream);
+  }
 });
