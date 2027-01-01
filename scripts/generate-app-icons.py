@@ -6,6 +6,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+# Developer-only asset regeneration. Prebuilt icons are shipped with TeXada.
+# When needed, run this with a fixed, supported Pillow version:
+#   uv run --with 'Pillow>=13.1.0' python scripts/generate-app-icons.py
+# Do not add Pillow back to the production OCR/review dependency tree.
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]

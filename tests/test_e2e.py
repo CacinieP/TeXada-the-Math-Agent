@@ -1,10 +1,10 @@
 """End-to-End integration tests for TeXada API server."""
-import io
 import os
 
+import cv2
 import httpx
+import numpy as np
 import pytest
-from PIL import Image
 
 _API_HOST = os.getenv("TEXADA_API_HOST", "127.0.0.1")
 _API_PORT = os.getenv("TEXADA_API_PORT", "18732")
@@ -186,10 +186,9 @@ async def test_e2e_validate(client):
 async def test_e2e_ocr(client):
     """Verify /api/ocr endpoint processes a generated image."""
     # Generate a simple 100x100 white PNG image programmatically
-    img = Image.new('RGB', (100, 100), color='white')
-    img_byte_arr = io.BytesIO()
-    img.save(img_byte_arr, format='PNG')
-    img_bytes = img_byte_arr.getvalue()
+    ok, encoded = cv2.imencode(".png", np.full((100, 100, 3), 255, dtype=np.uint8))
+    assert ok
+    img_bytes = encoded.tobytes()
 
     files = {
         "image": ("test_e2e.png", img_bytes, "image/png")

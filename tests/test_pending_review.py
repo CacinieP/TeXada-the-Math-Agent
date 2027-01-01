@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import io
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
+import cv2
+import numpy as np
 import pytest
-from PIL import Image
 
 from texada.agent.mutation_scope import MutationScopeGuard
 from texada.agent.protocol import PlannerToolCall, PlannerTurn
@@ -25,9 +25,10 @@ from texada.store.pending_review import (
 
 
 def source_png(color="blue"):
-    output = io.BytesIO()
-    Image.new("RGB", (12, 12), color=color).save(output, format="PNG")
-    return output.getvalue()
+    bgr = {"blue": (255, 0, 0), "red": (0, 0, 255)}[color]
+    ok, encoded = cv2.imencode(".png", np.full((12, 12, 3), bgr, dtype=np.uint8))
+    assert ok
+    return encoded.tobytes()
 
 
 def state_for(before=r"\frac{x}{2}", after=r"\frac{x}{3}", *, valid=True, rendered=True):
@@ -442,3 +443,34 @@ async def test_handoff_repair_has_constrained_parent_not_nl_synthesis(tmp_path):
     assert accepted["committed"]
     with pytest.raises(ValueError, match="exact original"):
         await runtime.run_candidate("repair", original, "y", requires_review=True)
+
+
+@pytest.mark.parametrize(
+    "extension,mime",
+    [
+        (".png", "image/png"),
+        (".jpg", "image/jpeg"),
+        (".webp", "image/webp"),
+        (".bmp", "image/bmp"),
+    ],
+)
+def test_review_source_image_checks_actual_format_and_decode(extension, mime):
+    if not cv2.haveImageWriter(extension):
+        pytest.skip(f"OpenCV on this host cannot encode {extension}")
+    ok, encoded = cv2.imencode(
+        extension, np.full((12, 12, 3), (255, 0, 0), dtype=np.uint8)
+    )
+    assert ok
+    image = encoded.tobytes()
+    assert PendingReviewStore._displayable_image(image, mime) == image
+    wrong_mime = "image/png" if mime != "image/png" else "image/jpeg"
+    assert PendingReviewStore._displayable_image(image, wrong_mime) is None
+    assert PendingReviewStore._displayable_image(image, "image/tiff") is None
+    assert PendingReviewStore._displayable_image(image[: min(10, len(image))], mime) is None
+
+
+def test_review_source_image_rejects_forged_signatures_and_invalid_content():
+    assert PendingReviewStore._displayable_image(b"not an image", "image/png") is None
+    assert PendingReviewStore._displayable_image(b"\x89PNG\r\n\x1a\ncorrupt", "image/png") is None
+    fake_webp = b"RIFF\x00\x00\x00\x00WEBPbad"
+    assert PendingReviewStore._displayable_image(fake_webp, "image/webp") is None

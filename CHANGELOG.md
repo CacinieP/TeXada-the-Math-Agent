@@ -6,6 +6,8 @@ Dates in headings preserve the historical changelog dates. Where the source mile
 
 ## Unreleased
 
+- Security: remove the vulnerable Pillow 13.0.0 runtime dependency (CVE-2026-137940). Review-source PNG/JPEG/WebP/BMP validation now uses the same OpenCV decoder already used by OCR, with MIME-signature checks; CI retains strict Python dependency auditing. Manual icon regeneration remains a separate developer-only task requiring a patched Pillow release. / 安全：移除存在 CVE-2026-137940 的 Pillow 13.0.0 运行依赖；审核原图校验复用 OCR 已使用的 OpenCV 解码与 MIME 签名校验，严格依赖审计保持不变。仅图标素材再生成需单独安装修复后的 Pillow。
+
 ## 0.4.12 - 2026-12-16
 
 ### 中文
