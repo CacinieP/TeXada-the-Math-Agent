@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "binding_groups": [
+    {
+      "binding_id": "bind-01",
+      "source_latex": "\\frac{x+1}{y}+\\frac{x+1}{y}",
+      "target": {"occurrence": 2, "role": "numerator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "x+3",
+      "span": [20, 23],
+      "reference_latex": "\\frac{x+1}{y}+\\frac{x+3}{y}",
+      "other_candidate_latex": "\\frac{x+1}{y}+\\frac{x-3}{y}",
+      "parent_revision": 2,
+      "evidence_kind": "edit_target",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-01-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-01-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-01-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-01-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-02",
+      "source_latex": "\\frac{a}{b-1}-\\frac{a}{b-1}",
+      "target": {"occurrence": 1, "role": "denominator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "b+1",
+      "span": [9, 12],
+      "reference_latex": "\\frac{a}{b+1}-\\frac{a}{b-1}",
+      "other_candidate_latex": "\\frac{a}{b+2}-\\frac{a}{b-1}",
+      "parent_revision": 2,
+      "evidence_kind": "edit_authorization",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-02-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-02-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-02-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-02-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-03",
+      "source_latex": "\\frac{x_i^2}{n} + \\frac{x_i^2}{n}",
+      "target": {"occurrence": 1, "role": "numerator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "x_j^2",
+      "span": [6, 11],
+      "reference_latex": "\\frac{x_j^2}{n} + \\frac{x_i^2}{n}",
+      "other_candidate_latex": "\\frac{x_2^j}{n} + \\frac{x_i^2}{n}",
+      "parent_revision": 2,
+      "evidence_kind": "edit_payload",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-03-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-03-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-03-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-03-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-04",
+      "source_latex": "\\frac{1}{u+v}+\\frac{1}{u+v}",
+      "target": {"occurrence": 2, "role": "denominator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "u",
+      "span": [23, 26],
+      "reference_latex": "\\frac{1}{u+v}+\\frac{1}{u}",
+      "other_candidate_latex": "\\frac{1}{u+v}+\\frac{1}{v}",
+      "parent_revision": 2,
+      "evidence_kind": "source_preservation",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-04-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-04-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-04-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-04-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-05",
+      "source_latex": "\\frac{p}{a-(b-c)}+\\frac{p}{a-(b-c)}",
+      "target": {"occurrence": 1, "role": "denominator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "a-(b-d)",
+      "span": [9, 16],
+      "reference_latex": "\\frac{p}{a-(b-d)}+\\frac{p}{a-(b-c)}",
+      "other_candidate_latex": "\\frac{p}{(a-b)-d}+\\frac{p}{a-(b-c)}",
+      "parent_revision": 2,
+      "evidence_kind": "structure_preservation",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-05-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-05-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-05-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-05-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-06",
+      "source_latex": "\\frac{\\sqrt{x}}{t}+\\frac{\\sqrt{x}}{t}",
+      "target": {"occurrence": 2, "role": "numerator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "\\sqrt{x+1}",
+      "span": [25, 33],
+      "reference_latex": "\\frac{\\sqrt{x}}{t}+\\frac{\\sqrt{x+1}}{t}",
+      "other_candidate_latex": "\\frac{\\sqrt{x}}{t}+\\frac{\\sqrt{x}+1}{t}",
+      "parent_revision": 2,
+      "evidence_kind": "mutation_scope",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-06-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-06-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-06-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-06-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-07",
+      "source_latex": "\\frac{z}{k^{2}} - \\frac{z}{k^{2}}",
+      "target": {"occurrence": 2, "role": "denominator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "k^{10}",
+      "span": [27, 32],
+      "reference_latex": "\\frac{z}{k^{2}} - \\frac{z}{k^{10}}",
+      "other_candidate_latex": "\\frac{z}{k^{2}} - \\frac{z}{k^{11}}",
+      "parent_revision": 2,
+      "evidence_kind": "compile_tex",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-07-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-07-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-07-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-07-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    },
+    {
+      "binding_id": "bind-08",
+      "source_latex": "\\frac{\\alpha}{d}+\\frac{\\alpha}{d}",
+      "target": {"occurrence": 1, "role": "numerator"},
+      "operation": "replace_subtree",
+      "replacement_latex": "\\beta",
+      "span": [6, 12],
+      "reference_latex": "\\frac{\\beta}{d}+\\frac{\\alpha}{d}",
+      "other_candidate_latex": "\\frac{\\gamma}{d}+\\frac{\\alpha}{d}",
+      "parent_revision": 2,
+      "evidence_kind": "render_math",
+      "provenance": {"kind": "synthetic", "review_status": "pending-independent-review"},
+      "variants": [
+        {"case_id": "bind-08-correct", "variant": "correct",
+         "expected": {"status": "applied", "changed_target_count": 1}},
+        {"case_id": "bind-08-neighbor", "variant": "neighbor",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-08-stale", "variant": "stale",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}},
+        {"case_id": "bind-08-other_candidate", "variant": "other_candidate",
+         "expected": {"status": "rejected", "changed_target_count": 0, "reason": "evidence_binding_mismatch"}}
+      ]
+    }
+  ]
+}
