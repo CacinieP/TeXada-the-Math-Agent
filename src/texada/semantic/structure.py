@@ -10,13 +10,17 @@ from typing import Any
 
 from texada.semantic.katex import MAX_NESTING_DEPTH, shared_katex_parser
 
+KATEX_VERSION = "0.18.2"
 NORMALIZATION_VERSION = "katex-structure-v1"
 MAX_EXPRESSION_CHARS = 32768
 _OPERATOR_ROLES = {r"\int", r"\iint", r"\iiint", r"\oint", r"\sum", r"\prod", r"\lim"}
 _DELIMITERS = {r"\lbrace": r"\{", r"\rbrace": r"\}", r"\lbrack": "[", r"\rbrack": "]"}
 _SYMBOL_ALIASES = {r"\leq": r"\le", "≤": r"\le", r"\geq": r"\ge", "≥": r"\ge"}
+# TeX control words end before digits and underscores. A Python word
+# boundary would allow a definition such as \def1{x}y to vanish from the AST.
 _SOURCE_GUARD = re.compile(
-    r"\\(?:placeholder|def|gdef|edef|xdef|let|futurelet|newcommand|renewcommand|providecommand)\b"
+    r"\\(?:placeholder|def|gdef|edef|xdef|let|futurelet|newcommand|renewcommand|providecommand)"
+    r"(?![a-zA-Z@])"
 )
 _FIELDS = {
     "ordgroup": {"body", "semisimple"},
@@ -249,7 +253,10 @@ def _node(node: dict, depth: int) -> list[dict]:
     raise UnsupportedStructure(f"unsupported_katex_type:{kind or 'unknown'}")
 
 
-def canonical_structure(latex: str, *, parser: Any = None) -> tuple[list[dict], str]:
+def parse_structure(
+    latex: str, *, parser: Any = None,
+) -> tuple[list[dict], list[dict], str]:
+    """Retain raw locations and the validated structure from a single parse."""
     if len(latex) > MAX_EXPRESSION_CHARS:
         raise UnsupportedStructure("expression_size_limit")
     if _SOURCE_GUARD.search(latex):
@@ -257,8 +264,32 @@ def canonical_structure(latex: str, *, parser: Any = None) -> tuple[list[dict], 
     result = (parser or shared_katex_parser()).parse(latex)
     if not result.ok:
         raise UnsupportedStructure("katex_parse_failed")
-    if result.version != "0.18.2":
+    if result.version != KATEX_VERSION:
         raise UnsupportedStructure("unvalidated_katex_version")
-    return _sequence(result.ast), f"katex-{result.version}-raw-ast"
+    return result.ast, _sequence(result.ast), f"katex-{result.version}-raw-ast"
+
+
+def canonical_structure(latex: str, *, parser: Any = None) -> tuple[list[dict], str]:
+    _, roots, backend = parse_structure(latex, parser=parser)
+    return roots, backend
+
+
+def split_fraction_role(
+    roots: list[dict], index: int, role: str,
+) -> tuple[list[dict], list[dict]]:
+    """Return role contents and an exact outside tree with just those children masked."""
+    if not 0 <= index < len(roots) or roots[index]["kind"] != "fraction":
+        raise UnsupportedStructure("missing_fraction")
+    fraction = roots[index]
+    children = fraction["children"].copy()
+    roles = [arg["role"] for arg in children]
+    if roles != ["numerator", "denominator"] or role not in roles:
+        raise UnsupportedStructure("ambiguous_fraction_roles")
+    position = roles.index(role)
+    payload = children[position]["children"]
+    children[position] = {**children[position], "children": []}
+    outside = roots.copy()
+    outside[index] = {**fraction, "children": children}
+    return payload, outside
 
 

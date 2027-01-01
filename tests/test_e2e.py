@@ -62,9 +62,30 @@ async def test_e2e_convert(client):
     assert "<span class=\"katex\">" in data["katex_html"]
 
 
+def _assert_deterministic_commit(data, *, task, rule, latex):
+    """These two built-in rules compile and render without a planner turn."""
+    assert data["latex"] == latex
+    assert data["valid"] is True and data["committed"] is True
+    assert data["stop_reason"] == "deterministic_candidate"
+    assert data["tokens_used"] == 0
+    step, = data["agent_trace"]
+    assert step["origin"] == "deterministic_candidate"
+    assert step["task"] == task and step["candidate_rule"] == rule
+    assert [c["name"] for c in step["tool_calls"]] == ["compile_tex", "render_math"]
+    compiled, rendered = step["observations"]
+    assert compiled["tool"] == "compile_tex" and compiled["output"]["valid"] is True
+    # Traces omit bulky HTML. The top-level response carries the rendered result.
+    assert rendered["tool"] == "render_math" and rendered["output"]["mode"] == "katex"
+    assert '<span class="katex">' in data["katex_html"]
+    for observation in (compiled, rendered):
+        assert observation["ok"] is True
+        assert observation["revision"] == data["revision"] == 1
+        assert observation["output"]["latex"] == latex
+
+
 @pytest.mark.asyncio
 async def test_e2e_agent_runtime_and_operator_guard(client):
-    """Verify the primary planner/tool path preserves a SymbolEngine anchor."""
+    """Verify the double-integral rule preserves the operator and domain."""
     payload = {
         "text": "二重积分 f(x,y) 在区域 D 上",
         "render_mode": "katex",
@@ -77,9 +98,9 @@ async def test_e2e_agent_runtime_and_operator_guard(client):
     assert data["valid"] is True
     assert r"\iint" in data["latex"]
     assert data["semantic_document"]["parser_backend"] == "katex-0.18.2-v8"
-    assert data["agent_trace"]
-    assert data["agent_trace"][-1]["origin"] == "runtime_guard"
-    assert data["stop_reason"]
+    _assert_deterministic_commit(
+        data, task="nl", rule="nl_multiple_integral", latex=r"\iint_{D} f(x,y)\,dx\,dy",
+    )
     assert data["run_id"]
 
     run_response = await client.get(f"{BASE_URL}/api/runs/{data['run_id']}")
@@ -111,7 +132,7 @@ async def test_e2e_convert_generic(client):
 
 @pytest.mark.asyncio
 async def test_e2e_completion_uses_agent_runtime(client):
-    """Completion candidate is reviewed by MiniCPM5 through the shared tools."""
+    """A known completion preserves the prefix and passes both runtime checks."""
     response = await client.post(
         f"{BASE_URL}/api/complete",
         json={"text": "\\sum_{i=1}^{", "render_mode": "katex"},
@@ -120,9 +141,9 @@ async def test_e2e_completion_uses_agent_runtime(client):
     data = response.json()
     assert data["source"] == "agent"
     assert data["intent"] == "completion_agent"
-    assert data["agent_trace"]
-    assert data["agent_trace"][0]["origin"] == "candidate_intake"
-    assert data["agent_trace"][-1]["origin"] == "runtime_guard"
+    _assert_deterministic_commit(
+        data, task="completion", rule="completion_deterministic", latex=r"\sum_{i=1}^{n} x_i",
+    )
     run = (await client.get(f"{BASE_URL}/api/runs/{data['run_id']}")).json()
     assert run["operation"] == "completion"
     assert run["model_role"] == "planner"

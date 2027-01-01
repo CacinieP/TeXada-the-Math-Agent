@@ -58,7 +58,22 @@ class DownloadError(RuntimeError):
 
 
 def _default_client_factory() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=HTTP_TIMEOUT, trust_env=False, follow_redirects=True)
+    # Only remote model downloads opt in. Do not proxy the local inference API.
+    try:
+        return httpx.AsyncClient(timeout=HTTP_TIMEOUT, trust_env=True, follow_redirects=True)
+    except (ValueError, ImportError, OSError, httpx.InvalidURL) as exc:
+        # HTTPX may include proxy credentials in invalid configuration errors.
+        raise DownloadError(
+            f"{type(exc).__name__}: 无法初始化下载客户端，请检查系统代理和证书设置"
+        ) from exc
+
+
+def _download_error(exc: Exception, base: str) -> str:
+    if isinstance(exc, httpx.RequestError):
+        # Never echo signed redirect URLs, proxy credentials, or an empty ConnectError.
+        hint = "关闭镜像后重试" if base == HF_MIRROR_BASE else "启用 hf-mirror.com 镜像"
+        return f"{type(exc).__name__}: 连接 {base} 失败，请检查代理或在设置中{hint}"
+    return f"{type(exc).__name__}: {exc}"
 
 
 async def download_model(
@@ -181,7 +196,7 @@ async def download_model(
                     "done": False,
                     "skipped": False,
                     "resumed": resumed,
-                    "error": f"{type(exc).__name__}: {exc}",
+                    "error": _download_error(exc, base),
                 }
                 return
 

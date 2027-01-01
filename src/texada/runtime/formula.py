@@ -9,7 +9,24 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from functools import wraps
+from threading import RLock
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+if TYPE_CHECKING:
+    from texada.runtime.edit import EditBinding, EditEvidence, _EditSession
+    from texada.semantic.anchors import FormulaSnapshot
+
+
+def _locked(method):
+    """Use the same critical section for ordinary operations and edit publication."""
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return locked
 
 
 class StaleRevisionError(RuntimeError):
@@ -80,15 +97,18 @@ class FormulaLedger:
     """Append-only in-memory ledger for a single formula run."""
 
     def __init__(self) -> None:
+        self._lock = RLock()
         self._revisions: list[FormulaRevision] = []
         self._evidence: list[FormulaEvidence] = []
         self._commits: list[FormulaCommit] = []
 
     @property
+    @_locked
     def revisions(self) -> tuple[FormulaRevision, ...]:
         return tuple(self._revisions)
 
     @property
+    @_locked
     def evidence(self) -> tuple[FormulaEvidence, ...]:
         return tuple(
             FormulaEvidence(
@@ -103,16 +123,20 @@ class FormulaLedger:
         )
 
     @property
+    @_locked
     def commits(self) -> tuple[FormulaCommit, ...]:
         return tuple(self._commits)
 
     @property
+    @_locked
     def current(self) -> FormulaRevision | None:
         return self._revisions[-1] if self._revisions else None
 
+    @_locked
     def get_revision(self, number: int) -> FormulaRevision:
         return self._require_revision(number)
 
+    @_locked
     def append_revision(
         self,
         latex: str,
@@ -143,6 +167,7 @@ class FormulaLedger:
         self._revisions.append(revision)
         return revision
 
+    @_locked
     def add_evidence(
         self,
         *,
@@ -167,6 +192,21 @@ class FormulaLedger:
         self._evidence.append(item)
         return item
 
+    @_locked
+    def has_unverified_edit(self) -> bool:
+        """Later revisions cannot legitimize an unpublished semantic edit."""
+        edits = {rev.number for rev in self._revisions if rev.origin == "semantic_edit"}
+        published = {c.revision for c in self._commits if c.revision in edits}
+        return bool(edits - published) or any(
+            item.revision not in published and (
+                item.kind.startswith("edit_")
+                or item.kind in {"source_preservation", "structure_preservation"}
+                or item.output.get("transition") == "semantic_edit"
+            )
+            for item in self._evidence
+        )
+
+    @_locked
     def commit(self, *, expected_revision: int) -> FormulaCommit:
         current = self.current
         current_number = current.number if current else None
@@ -182,6 +222,11 @@ class FormulaLedger:
         )
         if prior is not None:
             return prior
+
+        # This path is also used by human review. It cannot authorize an
+        # edit candidate, even with a successful compile/render pair.
+        if self.has_unverified_edit():
+            raise CommitBarrierError("semantic edit requires verified publication")
 
         compile_evidence = self._latest_evidence(expected_revision, "compile_tex")
         render_evidence = self._latest_evidence(expected_revision, "render_math")
@@ -223,6 +268,27 @@ class FormulaLedger:
         self._commits.append(commit)
         return commit
 
+    def _record_edit(
+        self, parent: int, latex: str, evidence: tuple[EditEvidence, ...],
+    ) -> FormulaCommit:
+        """Called under the ledger lock only after the edit barrier has passed."""
+        revision = FormulaRevision(parent + 1, latex, parent, "semantic_edit")
+        items = [
+            FormulaEvidence(
+                len(self._evidence) + i, revision.number, proof.kind, True, proof.to_dict()
+            )
+            for i, proof in enumerate(evidence, 1)
+        ]
+        commit = FormulaCommit(
+            len(self._commits) + 1, revision.number, tuple(item.sequence for item in items)
+        )
+        # Prepare all three collections before making any of them visible.
+        self._revisions, self._evidence, self._commits = (
+            [*self._revisions, revision], [*self._evidence, *items], [*self._commits, commit],
+        )
+        return commit
+
+    @_locked
     def projection(self) -> dict[str, Any]:
         """Return the compact planner-facing view of the current state."""
         current = self.current
@@ -254,6 +320,7 @@ class FormulaLedger:
             ],
         }
 
+    @_locked
     def to_dict(self) -> dict[str, Any]:
         current = self.current
         return {
@@ -288,12 +355,36 @@ class FormulaState:
 
     def __init__(self, latex: str = "", *, origin: str = "input") -> None:
         self.ledger = FormulaLedger()
+        self._state_id = uuid4().hex
+        self._edits: dict[str, _EditSession] = {}
         if latex.strip():
             self.ledger.append_revision(
                 latex,
                 expected_revision=None,
                 origin=origin,
             )
+
+    @property
+    def state_id(self) -> str:
+        return self._state_id
+
+    def snapshot(self) -> FormulaSnapshot:
+        from texada.semantic.anchors import FormulaSnapshot
+
+        current = self.ledger.current
+        if current is None:
+            raise StaleRevisionError("empty formula state")
+        return FormulaSnapshot.create(self.state_id, current.number, current.latex)
+
+    def publish_verified_edit(
+        self, *, expected_revision: int, binding: EditBinding, candidate_latex: str,
+        evidence: tuple[EditEvidence, ...],
+    ) -> FormulaCommit:
+        from texada.runtime.edit import verify_publication
+
+        with self.ledger._lock:
+            verify_publication(self, expected_revision, binding, candidate_latex, evidence)
+            return self.ledger._record_edit(expected_revision, candidate_latex, evidence)
 
     @property
     def revision(self) -> int | None:

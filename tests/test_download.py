@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 
 import httpx
 import pytest
@@ -295,3 +296,174 @@ def test_installed_api_contract_serializes_terminal_as_final_ndjson(tmp_path, pa
     events = [json.loads(line) for line in response.text.splitlines()]
     assert events[-1] == {"all_done": True, "success": True}
     assert sum(bool(event.get("all_done")) for event in events) == 1
+
+
+@pytest.mark.parametrize("mirror", [True, False])
+async def test_connect_error_identifies_host_and_next_action(tmp_path, mirror):
+    def fail(request):
+        raise httpx.ConnectError("", request=request)
+
+    events = [
+        e async for e in download.download_model(
+            "text", tmp_path, mirror=mirror, client_factory=factory(fail)
+        )
+    ]
+    message = events[-1]["error"]
+    assert "ConnectError" in message and "代理" in message
+    assert ("hf-mirror.com" if mirror else "huggingface.co") in message
+    assert ("关闭镜像" if mirror else "启用") in message
+
+
+def clear_proxies(monkeypatch):
+    # An inherited NO_PROXY=* would bypass the proxy under test.
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+
+
+async def test_proxy_configuration_is_honored_without_echoing_credentials(tmp_path, monkeypatch):
+    clear_proxies(monkeypatch)
+    monkeypatch.setattr(download, "HF_BASE", "https://127.0.0.1:1")
+    monkeypatch.setenv("https_proxy", "invalid://secret:private@proxy.test")
+    events = [e async for e in download.download_all(tmp_path)]
+    assert events[-1]["success"] is False
+    assert "无法初始化下载客户端" in events[-1]["error"]
+    assert "private" not in str(events)
+
+
+def test_mirror_preference_survives_restart_and_explicit_false_overrides(tmp_path, monkeypatch):
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    calls = []
+
+    async def record(dest_dir, *, mirror):
+        calls.append(mirror)
+        yield {"all_done": True, "success": True}
+
+    monkeypatch.setattr("texada.api.download_all", record)
+    settings = "/api/settings/backend"
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        assert client.get(settings).json()["hf_mirror"] is False
+        assert client.post(settings, json={"hf_mirror": True}).json()["hf_mirror"] is True
+    assert json.loads((tmp_path / "config.json").read_text())["hf_mirror"] is True
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        assert client.get(settings).json()["hf_mirror"] is True
+        for payload in ({}, {"mirror": False}, {"mirror": True}):
+            assert client.post("/api/llama/pull", json=payload).status_code == 200
+    assert calls == [True, False, True]
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["http://127.0.0.1:8080", "127.0.0.1:8080", "http://127.0.0.1:8080/v1/"],
+)
+def test_switching_only_download_source_leaves_running_service_alone(tmp_path, monkeypatch, host):
+    from unittest.mock import AsyncMock
+
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    stop = AsyncMock()
+    monkeypatch.setattr("texada.api.LlamaServerManager.stop", stop)
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        settings = "/api/settings/backend"
+        current = client.get(settings).json()
+        draft = {key: current[key] for key in (
+            "backend", "llama_server_host", "llama_server_binary", "llama_models_dir",
+            "inference_timeout_seconds", "api_request_timeout_seconds",
+        )}
+        draft["llama_server_host"] = host
+        for mirror in (True, False):
+            saved = client.post(settings, json={**draft, "hf_mirror": mirror}).json()
+            assert saved["hf_mirror"] is mirror
+            assert saved["llama_server_host"] == current["llama_server_host"]
+        stop.assert_not_awaited()
+        changed = {**draft, "hf_mirror": True, "llama_models_dir": str(tmp_path / "other")}
+        assert client.post(settings, json=changed).json()["hf_mirror"]
+        stop.assert_awaited_once()
+
+
+def test_new_host_stops_service_once_then_raw_form_can_toggle_mirror(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    stop = AsyncMock()
+    monkeypatch.setattr("texada.api.LlamaServerManager.stop", stop)
+    settings = "/api/settings/backend"
+    draft = {"llama_server_host": "127.0.0.1:8081/v1"}
+    with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+        for mirror in (False, True):
+            saved = client.post(settings, json={**draft, "hf_mirror": mirror}).json()
+            assert saved["llama_server_host"] == "http://127.0.0.1:8081"
+            assert saved["hf_mirror"] is mirror
+            stop.assert_awaited_once()
+    restored = TeXadaConfig(data_dir=tmp_path)
+    assert restored.llama_server_host == "http://127.0.0.1:8081"
+    assert restored.hf_mirror is True
+
+
+def test_loopback_proxy_and_saved_mirror_retry(tmp_path, payload, monkeypatch):
+    """Real HTTPX proxy traffic, with no external destination even on a regression."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from texada.api import create_app
+    from texada.config import TeXadaConfig
+
+    requests = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_CONNECT(self):
+            requests.append(("CONNECT", self.path))
+            self.send_error(502)
+
+        def do_GET(self):
+            requests.append(("GET", self.path))
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def pull(client):
+        response = client.post("/api/llama/pull", json={})
+        assert response.status_code == 200
+        events = [json.loads(line) for line in response.text.splitlines()]
+        assert sum(event.get("all_done", False) for event in events) == 1
+        return events[-1]
+
+    clear_proxies(monkeypatch)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as proxy:
+        host = f"127.0.0.1:{proxy.server_port}"
+        for key in ("HTTP_PROXY", "HTTPS_PROXY"):
+            monkeypatch.setenv(key, f"http://{host}")
+        monkeypatch.setattr(download, "HF_BASE", f"https://{host}")
+        monkeypatch.setattr(download, "HF_MIRROR_BASE", f"http://{host}/mirror")
+        thread = Thread(target=proxy.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+                failed = pull(client)
+                assert failed["success"] is False and "ProxyError" in failed["error"]
+                assert requests == [("CONNECT", host)]
+                assert not list((tmp_path / "models").glob("*.gguf"))
+                saved = client.post("/api/settings/backend", json={"hf_mirror": True})
+                assert saved.json()["hf_mirror"] is True
+            with TestClient(create_app(TeXadaConfig(data_dir=tmp_path))) as client:
+                assert pull(client) == {"all_done": True, "success": True}
+        finally:
+            proxy.shutdown()
+            thread.join()
+
+    repo, files = download.MODEL_CATALOG["vision"]
+    base = f"{download.HF_MIRROR_BASE}/{repo}/resolve/{download.MODEL_REVISION}"
+    assert requests[1:] == [("GET", f"{base}/{f.remote_name}") for f in files]
+    models = tmp_path / "models"
+    assert not list(models.glob("*.part"))
+    for spec in files:
+        assert hashlib.sha256((models / spec.local_name).read_bytes()).hexdigest() == spec.sha256

@@ -179,11 +179,7 @@ async def test_status_reports_missing_and_present_models(config, tmp_path):
     manager = LlamaServerManager(config)
     status = manager.get_status()
     assert status["status"] == "stopped"
-    assert status["missing_models"] == [
-        TEXT_MODEL_FILE,
-        VISION_MODEL_FILE,
-        VISION_MMPROJ_FILE,
-    ]
+    assert status["missing_models"] == [TEXT_MODEL_FILE, VISION_MMPROJ_FILE]
 
     models_dir = tmp_path / "models"
     models_dir.mkdir()
