@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 import threading
 import time
@@ -14,7 +13,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from PIL import Image
+import cv2
+import numpy as np
 
 from texada.runtime import CommitBarrierError, FormulaState, StaleRevisionError
 from texada.semantic.katex import shared_katex_parser
@@ -180,6 +180,13 @@ class PendingReviewStore:
         if held_hash != input_hash:
             raise ReviewError("input source identity changed before review registration")
         state.review_input_hash = input_hash
+        # Bound the encoded payload before OpenCV allocates decoded pixels.
+        if (
+            source_image
+            and source_mime in {"image/png", "image/jpeg", "image/webp", "image/bmp"}
+            and len(source_image) > self.max_source_bytes
+        ):
+            raise ReviewError("source image exceeds review memory capacity", 413)
         image = self._displayable_image(source_image, source_mime)
         image_bytes = len(image) if image else 0
         if image_bytes > self.max_source_bytes:
@@ -217,14 +224,24 @@ class PendingReviewStore:
     def _displayable_image(data: bytes | None, mime: str) -> bytes | None:
         if not data or mime not in {"image/png", "image/jpeg", "image/webp", "image/bmp"}:
             return None
-        try:
-            with Image.open(io.BytesIO(data)) as image:
-                if Image.MIME.get(image.format) != mime:
-                    return None
-                image.verify()
-        except Exception:
+        # The OCR path already uses OpenCV. Reuse its decoder rather than
+        # retaining Pillow solely for displaying a trusted review attachment.
+        # Match the actual file signature to the declared MIME type first.
+        signatures = {
+            "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+            "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+            "image/webp": (
+                len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+            ),
+            "image/bmp": data.startswith(b"BM"),
+        }
+        if not signatures[mime]:
             return None
-        return bytes(data)
+        try:
+            decoded = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        except (cv2.error, ValueError):
+            return None
+        return bytes(data) if decoded is not None and decoded.size else None
 
     def _source_bytes(self) -> int:
         return sum(len(item.source_image or b"") for item in self._items.values())

@@ -10,14 +10,14 @@ store, which keeps the controlled-source-read assertions offline and exact.
 from __future__ import annotations
 
 import base64
-import io
 import json
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
 
 from texada.agent.protocol import PlannerTurn
 from texada.api import create_app
@@ -50,9 +50,9 @@ def review_client(tmp_path, monkeypatch):
 
 
 def png_source():
-    output = io.BytesIO()
-    Image.new("RGB", (15, 15), "blue").save(output, format="PNG")
-    return output.getvalue()
+    ok, encoded = cv2.imencode(".png", np.full((15, 15, 3), (255, 0, 0), dtype=np.uint8))
+    assert ok
+    return encoded.tobytes()
 
 
 def handoff_request(original=r"\frac{x}{2", **updates):
